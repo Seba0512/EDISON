@@ -16,6 +16,9 @@ public interface IRepositorioDeReservas
 
     Task<IReadOnlyList<Reserva>> ListarPendientesAsync();
 
+    // Incluye canceladas: pueden conservar una aprobación histórica. No modifica estados.
+    Task<IReadOnlyList<Reserva>> ListarParaComprobantesAsync(CancellationToken token = default);
+
     Task<int> ContarConfirmadasAsync(int idModelo);
 
     // Pendientes más confirmadas.

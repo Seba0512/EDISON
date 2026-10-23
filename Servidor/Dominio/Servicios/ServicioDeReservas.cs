@@ -15,6 +15,7 @@ public class ServicioDeReservas
     // Toda reserva se resuelve este tiempo después de pedirla. Llega por configuración.
     private readonly TimeSpan _plazoDeResolucion;
     private readonly CancellationToken _apagado;
+    private static readonly TimeSpan TiempoDeRecuperacion = TimeSpan.FromSeconds(5);
 
     public ServicioDeReservas(
         IRepositorioDeReservas reservas,
@@ -61,6 +62,52 @@ public class ServicioDeReservas
         catch (TimeoutException)
         {
             Console.Error.WriteLine("Hay reservas que no terminaron de resolverse antes del cierre.");
+        }
+    }
+
+    // Solo lee aprobaciones persistidas y publica archivos. No toma el candado del dominio,
+    // ni modifica reservas ni registra compras. El límite evita reintentos sin fin durante el arranque.
+    public async Task RecuperarComprobantesAsync(CancellationToken token = default)
+    {
+        using CancellationTokenSource limite = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limite.CancelAfter(TiempoDeRecuperacion);
+        try
+        {
+            IReadOnlyList<Reserva> reservas = await _reservas.ListarParaComprobantesAsync(limite.Token);
+            int sinDatos = 0;
+            foreach (Reserva reserva in reservas)
+            {
+                limite.Token.ThrowIfCancellationRequested();
+                DatosDeComprobante? comprobante = reserva.TomarDatosDeComprobante();
+                if (comprobante is null)
+                {
+                    sinDatos++;
+                    continue;
+                }
+
+                await GenerarComprobanteAsync(comprobante, limite.Token);
+            }
+
+            if (sinDatos > 0)
+            {
+                Console.Error.WriteLine(
+                    $"{sinDatos} reserva(s) confirmada(s) o cancelada(s) sin datos históricos de aprobación: " +
+                    "no se reconstruyen sus comprobantes. Una cancelada pudo no haber sido aprobada.");
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            Console.Error.WriteLine(
+                "La recuperación de comprobantes agotó su tiempo de arranque. Se reintentará al iniciar nuevamente.");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception excepcion)
+        {
+            Console.Error.WriteLine(
+                $"No se pudieron recuperar los comprobantes; se reintentará al iniciar nuevamente: {excepcion.Message}");
         }
     }
 
@@ -131,8 +178,7 @@ public class ServicioDeReservas
 
     private async Task ResolverReservaAsync(Guid idReserva)
     {
-        LecturaDeReserva? confirmada = null;
-        decimal precio = 0;
+        DatosDeComprobante? comprobante = null;
         // Política de apagado: una resolución que todavía espera el candado se abandona (la reserva
         // queda Pendiente y el próximo arranque la reprograma). Una que ya lo tomó se completa, y el
         // cierre la espera junto con su comprobante.
@@ -152,12 +198,11 @@ public class ServicioDeReservas
             int disponibles = modelo.Stock - await _reservas.ContarConfirmadasAsync(modelo.Id);
             if (disponibles > 0)
             {
-                reserva.Confirmar();
+                reserva.Confirmar(modelo.Datos.Precio);
                 // Solo una confirmación cuenta como compra en el historial. Un rechazo no registra nada.
                 await _reservas.ActualizarEstadoAsync(
                     reserva, Actividad.Compra(reserva.NombreDelModelo()));
-                confirmada = reserva.TomarLectura();
-                precio = modelo.Datos.Precio;
+                comprobante = reserva.TomarDatosDeComprobante();
             }
             else
             {
@@ -170,24 +215,29 @@ public class ServicioDeReservas
             _candado.Liberar();
         }
 
-        if (confirmada is not null)
+        if (comprobante is not null)
         {
-            await GenerarComprobanteAsync(confirmada, precio);
+            await GenerarComprobanteAsync(comprobante);
         }
     }
 
-    // Se genera después de confirmar en la base y fuera del candado. Si falla, la confirmación no
-    // se revierte: se registra en consola (supuesto declarado en la documentación).
-    private async Task GenerarComprobanteAsync(LecturaDeReserva reserva, decimal precio)
+    // La aprobación y su actividad ya están confirmadas. Fallar el archivo no revierte SQL;
+    // la información histórica queda guardada para el próximo intento de recuperación.
+    private async Task GenerarComprobanteAsync(DatosDeComprobante comprobante, CancellationToken token = default)
     {
         try
         {
-            await _comprobantes.GenerarAsync(reserva, precio);
+            await _comprobantes.GenerarAsync(comprobante, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception excepcion)
         {
             Console.Error.WriteLine(
-                $"No se pudo generar el comprobante de la reserva {reserva.Id}: {excepcion.Message}");
+                $"No se pudo generar el comprobante de la reserva {comprobante.IdReserva}; " +
+                $"queda pendiente para recuperar al iniciar: {excepcion.Message}");
         }
     }
 }

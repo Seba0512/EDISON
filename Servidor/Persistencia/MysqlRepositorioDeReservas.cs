@@ -7,7 +7,7 @@ namespace Servidor.Persistencia;
 internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
 {
     private const string Columnas =
-        "id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion";
+        "id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion, precio_aprobado, fecha_aprobacion";
 
     private readonly FabricaDeConexionesMysql _conexiones;
 
@@ -22,7 +22,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
         await using (MySqlCommand comando = new(
             $"INSERT INTO reservas ({Columnas}) " +
-            "VALUES (@id, @usuario, @modeloId, @nombreModelo, @estado, @fechaCreacion, @ultimaActualizacion)",
+            "VALUES (@id, @usuario, @modeloId, @nombreModelo, @estado, @fechaCreacion, @ultimaActualizacion, @precioAprobado, @fechaAprobacion)",
             conexion,
             transaccion))
         {
@@ -33,6 +33,8 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             comando.Parameters.AddWithValue("@estado", reserva.Estado.ToString());
             comando.Parameters.AddWithValue("@fechaCreacion", reserva.FechaCreacion);
             comando.Parameters.AddWithValue("@ultimaActualizacion", reserva.UltimaActualizacion);
+            comando.Parameters.AddWithValue("@precioAprobado", reserva.PrecioAprobado);
+            comando.Parameters.AddWithValue("@fechaAprobacion", reserva.FechaAprobacion);
             await comando.ExecuteNonQueryAsync();
         }
 
@@ -56,14 +58,17 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
         await using MySqlConnection conexion = await _conexiones.AbrirAsync();
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
         await using (MySqlCommand comando = new(
-            "UPDATE reservas SET estado = @estado, ultima_actualizacion = @ultimaActualizacion " +
-            "WHERE id = @id",
+            "UPDATE reservas SET estado = @estado, ultima_actualizacion = @ultimaActualizacion, " +
+            "precio_aprobado = COALESCE(precio_aprobado, @precioAprobado), " +
+            "fecha_aprobacion = COALESCE(fecha_aprobacion, @fechaAprobacion) WHERE id = @id",
             conexion,
             transaccion))
         {
             comando.Parameters.AddWithValue("@estado", reserva.Estado.ToString());
             comando.Parameters.AddWithValue("@ultimaActualizacion", reserva.UltimaActualizacion);
             comando.Parameters.AddWithValue("@id", reserva.Id.ToString());
+            comando.Parameters.AddWithValue("@precioAprobado", reserva.PrecioAprobado);
+            comando.Parameters.AddWithValue("@fechaAprobacion", reserva.FechaAprobacion);
             await comando.ExecuteNonQueryAsync();
         }
 
@@ -81,6 +86,21 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
 
     public Task<IReadOnlyList<Reserva>> ListarPendientesAsync()
         => ListarAsync("WHERE estado = @valor ORDER BY fecha_creacion", nameof(EstadoDeReserva.Pendiente));
+
+    public async Task<IReadOnlyList<Reserva>> ListarParaComprobantesAsync(CancellationToken token = default)
+    {
+        await using MySqlConnection conexion = await _conexiones.AbrirAsync(token);
+        await using MySqlCommand consulta = new(
+            $"SELECT {Columnas} FROM reservas WHERE estado IN ('Confirmada', 'Cancelada') ORDER BY fecha_creacion", conexion);
+        List<Reserva> reservas = new();
+        await using MySqlDataReader lector = await consulta.ExecuteReaderAsync(token);
+        while (await lector.ReadAsync(token))
+        {
+            reservas.Add(Leer(lector));
+        }
+
+        return reservas;
+    }
 
     public Task<int> ContarConfirmadasAsync(int idModelo)
         => ContarAsync("estado = 'Confirmada'", idModelo);
@@ -121,6 +141,8 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             lector.GetString(3),
             Enum.Parse<EstadoDeReserva>(lector.GetString(4)),
             lector.GetDateTime(5),
-            lector.GetDateTime(6));
+            lector.GetDateTime(6),
+            lector.IsDBNull(7) ? null : lector.GetDecimal(7),
+            lector.IsDBNull(8) ? null : lector.GetDateTime(8));
     }
 }

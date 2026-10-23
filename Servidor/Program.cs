@@ -91,6 +91,7 @@ internal static class Program
             // Antes de aceptar clientes: la carpeta de imágenes se ajusta a la base y las reservas que
             // quedaron pendientes se reprograman.
             await modelos.ReconciliarImagenesAsync();
+            await reservas.RecuperarComprobantesAsync(cierre.Token);
             await reservas.ReprogramarPendientesAsync();
             servidor.Iniciar();
             await EsperarCierreAsync(cierre.Token);

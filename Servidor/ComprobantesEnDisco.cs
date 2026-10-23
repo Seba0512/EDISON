@@ -12,7 +12,7 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
 {
     private const string FormatoDeFecha = "dd-MM-yyyy HH:mm:ss";
 
-    private static readonly UTF8Encoding Codificacion = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly UTF8Encoding Codificacion = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private static readonly StringComparison ComparacionDeRutas =
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -29,33 +29,97 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
     };
 
     private readonly string _directorio;
+    // Coordina la publicación y la limpieza de temporales de esta instancia, sin tomar el candado
+    // del dominio. El servidor compone un único generador de comprobantes.
+    private readonly SemaphoreSlim _publicacion = new(1, 1);
 
     public ComprobantesEnDisco(string directorio)
     {
         _directorio = Path.GetFullPath(directorio);
-        Directory.CreateDirectory(_directorio);
     }
 
-    public async Task GenerarAsync(LecturaDeReserva reserva, decimal precio)
+    public async Task GenerarAsync(DatosDeComprobante comprobante, CancellationToken token = default)
     {
-        string carpeta = CarpetaDe(reserva.NombreSolicitante);
-        Directory.CreateDirectory(carpeta);
-        string ruta = Path.Combine(carpeta, $"{reserva.Id}.txt");
-        ExigirDentroDelDirectorio(Path.GetFullPath(ruta));
-
-        // Se escribe a un .tmp y luego se mueve, para no dejar un comprobante a medias si falla.
-        string rutaTemporal = ruta + ".tmp";
+        await _publicacion.WaitAsync(token);
         try
         {
-            await File.WriteAllTextAsync(rutaTemporal, ArmarTexto(reserva, precio), Codificacion);
-            File.Move(rutaTemporal, ruta, overwrite: true);
+            string carpeta = CarpetaDe(comprobante.NombreSolicitante);
+            Directory.CreateDirectory(carpeta);
+            string ruta = Path.Combine(carpeta, $"{comprobante.IdReserva}.txt");
+            ExigirDentroDelDirectorio(Path.GetFullPath(ruta));
+            LimpiarTemporales(carpeta, comprobante.IdReserva);
+            string texto = ArmarTexto(comprobante);
+            if (File.Exists(ruta))
+            {
+                await VerificarExistenteAsync(ruta, texto, token);
+                return;
+            }
+
+            // El temporal de cada intento tiene nombre propio; el definitivo se publica sin sobrescribir.
+            string temporal = $"{ruta}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await using (FileStream destino = new(
+                    temporal, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+                {
+                    await destino.WriteAsync(Codificacion.GetBytes(texto), token);
+                    await destino.FlushAsync(token);
+                }
+
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    File.Move(temporal, ruta, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(ruta))
+                {
+                    // Otro publicador pudo llegar primero. Se conserva el definitivo y se verifica.
+                    await VerificarExistenteAsync(ruta, texto, token);
+                }
+            }
+            finally
+            {
+                IntentarBorrarTemporal(temporal);
+            }
         }
         finally
         {
-            if (File.Exists(rutaTemporal))
-            {
-                File.Delete(rutaTemporal);
-            }
+            _publicacion.Release();
+        }
+    }
+
+    private static async Task VerificarExistenteAsync(string ruta, string texto, CancellationToken token)
+    {
+        bool coincide = new FileInfo(ruta).Length == Codificacion.GetByteCount(texto)
+            && await File.ReadAllTextAsync(ruta, Codificacion, token) == texto;
+        if (!coincide)
+        {
+            // También puede ser un formato o zona horaria anterior: nunca se reemplaza a ciegas.
+            Console.Error.WriteLine(
+                $"El comprobante '{ruta}' ya existe con otro contenido o formato; se conserva para revisión.");
+        }
+    }
+
+    private static void LimpiarTemporales(string carpeta, Guid idReserva)
+    {
+        // Compatibilidad con el temporal anterior y con los nuevos de nombre único.
+        IntentarBorrarTemporal(Path.Combine(carpeta, $"{idReserva}.txt.tmp"));
+        foreach (string ruta in Directory.EnumerateFiles(carpeta, $"{idReserva}.txt.*.tmp"))
+        {
+            IntentarBorrarTemporal(ruta);
+        }
+    }
+
+    private static void IntentarBorrarTemporal(string ruta)
+    {
+        try
+        {
+            File.Delete(ruta);
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            // La limpieza no debe ocultar el error de escritura o publicación que la originó.
+            Console.Error.WriteLine($"No se pudo limpiar el temporal '{ruta}': {excepcion.Message}");
         }
     }
 
@@ -120,16 +184,16 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
         }
     }
 
-    private static string ArmarTexto(LecturaDeReserva reserva, decimal precio)
+    private static string ArmarTexto(DatosDeComprobante comprobante)
     {
         StringBuilder texto = new();
         texto.AppendLine("COMPROBANTE DE RESERVA");
-        texto.AppendLine($"Id de la reserva: {reserva.Id}");
-        texto.AppendLine($"Usuario: {reserva.NombreSolicitante}");
-        texto.AppendLine($"Modelo: {reserva.NombreModelo}");
-        texto.AppendLine($"Precio: {precio.ToString("0.00", CultureInfo.InvariantCulture)}");
-        texto.AppendLine($"Fecha de solicitud: {EnHoraLocal(reserva.FechaCreacion)}");
-        texto.AppendLine($"Fecha de confirmación: {EnHoraLocal(reserva.UltimaActualizacion)}");
+        texto.AppendLine($"Id de la reserva: {comprobante.IdReserva}");
+        texto.AppendLine($"Usuario: {comprobante.NombreSolicitante}");
+        texto.AppendLine($"Modelo: {comprobante.NombreModelo}");
+        texto.AppendLine($"Precio: {comprobante.Precio.ToString("0.00", CultureInfo.InvariantCulture)}");
+        texto.AppendLine($"Fecha de solicitud: {EnHoraLocal(comprobante.FechaSolicitud)}");
+        texto.AppendLine($"Fecha de confirmación: {EnHoraLocal(comprobante.FechaAprobacion)}");
         return texto.ToString();
     }
 

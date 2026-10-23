@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS reservas (
     estado               VARCHAR(12) NOT NULL,
     fecha_creacion       DATETIME NOT NULL,
     ultima_actualizacion DATETIME NOT NULL,
+    -- Solo se completan al aprobar; se conservan aunque después se cancele la reserva.
+    precio_aprobado      DECIMAL(12, 2) NULL,
+    fecha_aprobacion     DATETIME NULL,
     PRIMARY KEY (id),
     KEY ix_reservas_modelo_estado (modelo_id, estado),
     KEY ix_reservas_usuario (usuario),

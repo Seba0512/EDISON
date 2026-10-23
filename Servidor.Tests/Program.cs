@@ -456,6 +456,8 @@ internal sealed class ReservasDePrueba : IRepositorioDeReservas
     public int Confirmadas { get; set; }
     public int Creadas { get; private set; }
     private Reserva? _guardada;
+    public Task<IReadOnlyList<Reserva>> ListarParaComprobantesAsync(CancellationToken token = default)
+        => Task.FromResult<IReadOnlyList<Reserva>>(_guardada is null ? Array.Empty<Reserva>() : new[] { _guardada });
     public Task<int> ContarActivasAsync(int id) => Task.FromResult(Activas);
     public Task<int> ContarConfirmadasAsync(int id) => Task.FromResult(Confirmadas);
     public Task AgregarAsync(Reserva reserva, Actividad actividad) { Creadas++; Activas++; _guardada = reserva; return Task.CompletedTask; }
@@ -474,7 +476,7 @@ internal sealed class ReservasDePrueba : IRepositorioDeReservas
 
 internal sealed class ComprobantesDePrueba : IGeneradorDeComprobantes
 {
-    public Task GenerarAsync(LecturaDeReserva reserva, decimal precio) => Task.CompletedTask;
+    public Task GenerarAsync(DatosDeComprobante comprobante, CancellationToken token = default) => Task.CompletedTask;
 }
 
 internal sealed class Canal : IAsyncDisposable

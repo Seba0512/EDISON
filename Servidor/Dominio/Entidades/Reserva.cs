@@ -38,6 +38,18 @@ public class Reserva
 
     public DateTime UltimaActualizacion { get; private set; }
 
+    public decimal? PrecioAprobado { get; private set; }
+
+    public DateTime? FechaAprobacion { get; private set; }
+
+    public DatosDeComprobante? TomarDatosDeComprobante()
+    {
+        return PrecioAprobado is > 0 && FechaAprobacion is DateTime aprobacion
+            ? new DatosDeComprobante(Id, NombreSolicitante, NombreModelo, PrecioAprobado.Value,
+                FechaCreacion, aprobacion)
+            : null;
+    }
+
     internal Reserva(Usuario solicitante, VehiculoModelo modelo)
     {
         Id = Guid.NewGuid();
@@ -75,9 +87,11 @@ public class Reserva
         string nombreModelo,
         EstadoDeReserva estado,
         DateTime fechaCreacion,
-        DateTime ultimaActualizacion)
+        DateTime ultimaActualizacion,
+        decimal? precioAprobado = null,
+        DateTime? fechaAprobacion = null)
     {
-        return new Reserva(
+        Reserva reserva = new Reserva(
             id,
             nombreSolicitante,
             modeloId,
@@ -85,6 +99,11 @@ public class Reserva
             estado,
             DateTime.SpecifyKind(fechaCreacion, DateTimeKind.Utc),
             DateTime.SpecifyKind(ultimaActualizacion, DateTimeKind.Utc));
+        reserva.PrecioAprobado = precioAprobado;
+        reserva.FechaAprobacion = fechaAprobacion is DateTime fecha
+            ? DateTime.SpecifyKind(fecha, DateTimeKind.Utc)
+            : null;
+        return reserva;
     }
 
     public bool EstaPendiente => Estado == EstadoDeReserva.Pendiente;
@@ -107,10 +126,12 @@ public class Reserva
             Id, NombreModelo, Estado, FechaCreacion, UltimaActualizacion, NombreSolicitante);
     }
 
-    internal void Confirmar()
+    internal void Confirmar(decimal precio)
     {
         ExigirQueEstePendiente("confirmar");
         PasarA(EstadoDeReserva.Confirmada);
+        PrecioAprobado = precio;
+        FechaAprobacion = UltimaActualizacion;
     }
 
     internal void Rechazar()
