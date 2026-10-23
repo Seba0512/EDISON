@@ -36,7 +36,7 @@ requerimiento 5. Sobre ese sistema, esta entrega incorpora:
 
 | Punto de la letra | Estado | Dónde |
 |---|---|---|
-| 1. Migrar de Threads a Tasks con async/await | Completo: el código no usa la clase `Thread`, y todo el I/O usa las APIs `*Async` reales | Sección 3.1 |
+| 1. Migrar de Threads a Tasks con async/await | Completo: sin `Thread`; espera de reservas, red y consultas SQL asíncronas | Sección 3.1 |
 | 2. Dockerizar servidor y cliente; configuración apta para contenedores; acceso desde el host a imágenes y comprobantes | Configuración por variables de entorno: completa. Dockerfiles y guía: sección 4 | Secciones 3.3 y 4 |
 | 3. Persistir en MySQL (en Docker) todo salvo las imágenes | Completo: usuarios, modelos, reservas e historial | Sección 3.4 |
 | 4. Mejoras pedidas en la devolución de la entrega 1 | Completo | Sección 2 |
@@ -58,10 +58,10 @@ Se resolvieron en la rama `fix/feedback-primera-entrega`, integrada a `develop` 
 | El App.config tenía valores que no dependen del entorno | Solo quedaron como configuración IP, puerto y carpetas. Los límites del protocolo pasaron a `Common/Limites`, porque cliente y servidor tienen que coincidir. El backlog y la espera máxima del cierre pasaron a ser constantes con nombre. En esta entrega, además, el App.config se reemplazó por variables de entorno (sección 3.3) | `709ab25`, `e768f8c`, `95f6143` |
 | Las imágenes se cargaban enteras en memoria y viajaban dentro de una sola trama | `Common/TransferenciaPorPartes`: la trama anuncia nombre y largo, y el archivo sigue crudo por el stream en partes de 32 KiB, escritas o leídas directo del disco. CMD 15 pasó a dos pasos (anuncio → OK → partes → respuesta final) y CMD 16 responde con el anuncio seguido de las partes. Como DATOS ya no transporta archivos, su máximo bajó de ~10 MB a 1 MiB | `fbdc2f8` |
 
-### 2.2 Problemas detectados en la revisión de esta entrega
+### 2.2 Robustez de datos, sesiones y cierre
 
-Al revisar el sistema migrado contra la letra y probarlo de punta a punta con MySQL en Docker,
-aparecieron estos problemas. Cada uno se corrigió en su propia rama:
+La migración conserva las correcciones docentes y agrega manejo de errores de MySQL, cancelación
+persistente y cierre coordinado. La tabla resume los cambios verificados con MySQL en Docker:
 
 | Problema | Corrección | Commits |
 |---|---|---|
@@ -74,12 +74,11 @@ aparecieron estos problemas. Cada uno se corrigió en su propia rama:
 | Un nombre de usuario como `a/b` se podía registrar, pero sus reservas aprobadas nunca generaban comprobante | El registro solo acepta letras, números, espacios, `.`, `-` y `_`, empezando y terminando con letra o número (validado en dominio y cliente) | `1dc8401`, `90005b1`, `728a2ea` |
 | El historial se guardaba sin tildes, y la base no tomaba la colación del script cuando la creaba la imagen de MySQL | Textos con tildes y `ALTER DATABASE` en `init.sql` | `18941e1`, `9c9e0f7` |
 
-### 2.3 Auditoría completa del código
+### 2.3 Validación del protocolo, archivos y consola
 
-Antes de la entrega se auditó todo el código por áreas: protocolo, red y comandos del servidor,
-dominio y persistencia, y consola del cliente. Cada hallazgo se verificó contra el código y se
-corrigió solo si era un error real. Los arreglos se probaron contra el servidor real con MySQL y con
-el cliente manejado por entrada estándar.
+El protocolo valida tamaños, números, texto y anuncios de archivos antes de utilizarlos. El servidor
+mantiene las sesiones ante errores recuperables y el cliente permite reintentar operaciones. Las
+siguientes correcciones se probaron contra el servidor con MySQL y el cliente por entrada estándar.
 
 | Área | Problema | Corrección | Commits |
 |---|---|---|---|
@@ -108,14 +107,13 @@ el cliente manejado por entrada estándar.
 Se revisó y se dejó como está, a propósito, la regla de stock de la entrega 1: el stock nuevo tiene
 que superar las reservas activas, incluidas las pendientes.
 
-### 2.4 Informe de auditoría del equipo sobre las fases 1 a 4
+### 2.4 Coordinación de persistencia, archivos y tareas
 
-Un integrante auditó las fases 1 a 4, con pruebas contra MySQL real y fallas provocadas con triggers,
-y lo contrastó con la documentación de la entrega 1. Su informe tenía nueve hallazgos. Los de la
-tabla 2.2 ya estaban corregidos (cierre sin esperar comprobantes, cancelación no guardada, solo la
-primera dirección DNS, precio fuera de rango). Los restantes se corrigieron así:
+El apagado, las transacciones y los archivos requieren políticas coherentes entre sí. Estos cambios
+complementan la sección 2.2 y preservan las decisiones de la entrega 1 que siguen siendo aplicables.
+Se verificaron con MySQL real, incluyendo fallos de DELETE y UPDATE provocados con triggers.
 
-| Hallazgo del informe | Corrección | Commits |
+| Situación | Corrección | Commits |
 |---|---|---|
 | Si el apagado llegaba mientras una resolución esperaba el candado, la reserva igual se confirmaba después de pedido el cierre | La resolución espera el candado con el token de apagado. **Política:** una resolución que todavía no tomó el candado se abandona y la reserva queda Pendiente (se reprograma al arrancar). Una que ya lo tomó se completa, y el cierre la espera junto con su comprobante | `618074a`, `ec9c486` |
 | El archivo de una subida se abría sin modo asíncrono | `FileStream` con `useAsync: true`, como el resto | `b848960` |
@@ -300,7 +298,9 @@ arrancar y al apagar.
   (como la comparación `OrdinalIgnoreCase` del dominio) pero sí tildes, así "Peña" y "Pena" son
   distintos.
 - El script se monta en `/docker-entrypoint-initdb.d/` y MySQL lo ejecuta una sola vez, con el
-  volumen vacío.
+  volumen vacío. Los volúmenes existentes se actualizan explícitamente (sección 3.5.1).
+- `reservas.precio_aprobado` y `reservas.fecha_aprobacion` conservan la aprobación. Son anulables
+  porque las reservas pendientes, rechazadas o antiguas no necesariamente tienen esos datos.
 
 **Fechas en UTC.** El dominio usa `DateTime.UtcNow` y la base guarda `DATETIME` en UTC. El protocolo
 transmite las fechas y horas en UTC, y solo el cliente (y el comprobante) las convierte a hora local
@@ -317,6 +317,8 @@ corra en otra zona horaria, y un cliente en otra zona ve su propia hora.
 - Antes de aceptar clientes se **reconcilia** la carpeta de imágenes con la base, que es la fuente de
   verdad: se borran los archivos que ningún modelo usa (temporales de una subida cortada, o una
   imagen de un commit de resultado incierto) y se resuelven las bajas interrumpidas (sección 2.4).
+- Después se recuperan comprobantes con datos históricos suficientes, con un presupuesto de 5 s,
+  y se reprograman las reservas pendientes antes de aceptar clientes (sección 3.5).
 
 **Fallas de la base durante la operación.** Responden `ER` sin cortar la sesión (sección 2.2).
 
@@ -324,153 +326,107 @@ corra en otra zona horaria, y un cliente en otra zona ve su propia hora.
 sin depender de la tecnología de persistencia, y cada operación compuesta es atómica también en la
 base.
 
-### 3.4.1 Auditoría H-04: baja de imágenes y recuperación
+### 3.4.1 Consistencia entre MySQL y archivos durante la baja de modelos
 
-**Alcance y fuentes.** Rama `fix/baja-imagenes-consistente`, iniciada desde `develop` en
-`53e71d913431f918631ba601663bacf8e089557d`, actualizado con `git pull --ff-only origin develop`.
-Esta auditoría corresponde a H-04 antes de la regresión integral de fase 6. H-02/H-03 se mantienen
-en su estado anterior, para otra rama después de la integración por el usuario.
+**Requisitos y decisiones.** CR4 exige que el modelo pertenezca al usuario y no tenga reservas
+activas; SR3 incluye la eliminación de su imagen. La imagen es opcional en CR2: solo el nombre
+vacío representa un modelo sin imagen. Una referencia no vacía cuyo archivo falta o es inaccesible
+impide la baja, en vez de confundirse con ausencia legítima de imagen.
 
-La letra OB2 se leyó completa: su página 2 hereda los requisitos funcionales de OB1, exige Tasks,
-persistencia y acceso desde host; su página 3 exige streams y prohíbe los serializadores existentes.
-CR4 (OB1, p. 2) impide la baja con reservas activas y exige propiedad. SR3 (OB1, p. 3) incluye la
-eliminación de la imagen. La letra no prescribe una transacción común entre MySQL y disco ni una
-arquitectura de recuperación. **D6** (`E-276036-0.pdf`, pp. 30–31) es una decisión histórica del
-equipo: la baja no se anuncia completa si falla eliminar su imagen; la limpieza de una imagen
-reemplazada puede ser de mejor esfuerzo. La devolución escrita pide enviar imágenes por bloques;
-no es una observación literal sobre la baja física. La referencia a borrar todas las imágenes al
-cerrar proviene de la aclaración oral comunicada por el equipo para OB1, con datos en memoria.
-En OB2 sería incompatible con conservar los modelos persistidos: no se reintroduce `EliminarTodas()`.
-Esta adaptación no se atribuye a una autorización oral nueva.
+La decisión D6 de la entrega 1 (`E-276036-0.pdf`, pp. 30–31) establece que una baja incompleta no se
+anuncia como completa; la limpieza de una imagen reemplazada puede ser de mejor esfuerzo. La
+devolución escrita pide transferir imágenes por bloques. La aclaración oral sobre borrar todas las
+imágenes al cerrar correspondía a OB1, con datos en memoria. En OB2 los modelos persisten y sus
+imágenes se conservan al cerrar; no se atribuye esta adaptación a una nueva autorización docente.
+La letra no prescribe una transacción común MySQL/disco ni esta estrategia de recuperación.
 
-El Markdown maestro conserva análisis del commit `69d950c` y afirmaciones anteriores a la fase 5;
-se usó para orientar la revisión, contrastándolo con el código y los Dockerfiles actuales. No se
-modificó. Las tres presentaciones web no resultaron accesibles con el lector web; se consultaron
-los ejemplos locales docentes de `FileStream`, bloques, Tasks y `async/await`. Se utilizan esos
-mecanismos, excepciones y `SemaphoreSlim`, sin atribuir al docente este diseño de recuperación.
+**Recorrido de la baja.** `ServicioDeModelos.EliminarModeloAsync` toma el `CandadoGlobal`, valida
+propietario y reservas activas y coordina el puerto `IImagenesDeModelos` con el repositorio:
 
-**Diagnóstico antes de corregir.**
+1. `ImagenesEnDisco.Apartar` renombra la imagen a `.baja`, sin sobrescribir. Una colisión, ausencia,
+   bloqueo o falta de permisos detiene la operación antes de intentar el DELETE. Ninguna copia
+   recuperable anterior se pierde.
+2. El repositorio elimina el modelo y registra la actividad de baja en una transacción MySQL.
+3. Si SQL falla, `Restaurar` intenta devolver la imagen a su nombre original. Se relanza la misma
+   excepción SQL; un fallo de restauración no la reemplaza. La copia `.baja` se conserva y el log
+   indica que queda recuperación pendiente.
+4. Si SQL confirma, `Descartar` elimina el archivo apartado. Si falla, el modelo continúa eliminado
+   y el servicio devuelve `false`. CMD 12 usa el ER existente: «El modelo fue eliminado, pero la
+   limpieza de su imagen queda pendiente. Se reintentará al iniciar el servidor.» La sesión sigue
+   sincronizada. El caso completo responde OK; no se agregan estados ni campos al protocolo.
 
-| Requisito/decisión | Código y comportamiento anterior | Fallo, consecuencia y garantía elegida |
+**Reconciliación al iniciar.** MySQL es la fuente de verdad. Una referencia explícita se protege
+antes de interpretar sufijos. Un `.baja` referenciado se restaura; uno sin referencia se descarta.
+Si existen original y `.baja`, se conservan ambos y se informa el conflicto para revisión. Los
+temporales y huérfanos sin referencias se limpian; las referencias ausentes o inaccesibles se
+diagnostican sin borrar la fila ni inventar bytes. Descartar un archivo ya ausente y restaurar
+una imagen ya restaurada son idempotentes.
+
+La comparación de nombres se adapta a la carpeta real, incluso en Linux sobre un bind mount de
+Windows. Un temporal vacío de nombre único permite comprobar su sensibilidad a mayúsculas y se
+elimina en `finally`; una interrupción deja un `.tmp` limpiable. Si la comprobación falla, se
+registra y se compara sin distinguir mayúsculas: puede conservar un residuo, pero protege posibles
+imágenes válidas.
+
+**Concurrencia.** Validar, apartar, eliminar en SQL y descartar o restaurar permanecen bajo el mismo
+candado. Consultas, modificaciones, asociación de imágenes y nuevas reservas no observan el
+intervalo con la imagen apartada. Una reserva pendiente previa o una resolución que obtiene primero
+el candado impiden la baja. Una descarga ya abierta termina gracias a `FileShare.Delete`; si la baja
+gana antes de abrir, se informa que la imagen no está disponible. Se conservan stock, CTS y
+transiciones. El coste es serializar también operaciones cortas de metadatos de archivos, cuyas
+APIs son sincrónicas. Se mantiene una única instancia del servidor.
+
+Se utiliza renombrado recuperable porque borrar antes de SQL perdería la imagen ante rollback,
+y recrear memoria después de un commit no revertiría MySQL. Agregar un marcado persistente, colas
+o coordinadores de transacciones introduciría estados y ventanas adicionales fuera del alcance.
+La implementación utiliza archivos, excepciones, Tasks y `SemaphoreSlim` del curso.
+
+**Límites.** No hay atomicidad distribuida ni garantía de borrado físico ante permisos permanentes,
+disco averiado o corte de energía. Tras un DELETE confirmado, el residuo permanece apartado hasta
+restablecer el almacenamiento y reiniciar. Una restauración bloqueada deja la imagen temporalmente
+no descargable y conserva su copia. Si faltan ambas copias, se necesita un backup y revisión humana.
+Un commit con resultado incierto conserva o restaura la imagen; al iniciar, MySQL determina si está
+referenciada. No hay reintentos continuos en segundo plano. Si no se puede enumerar el directorio,
+el manejador existente detiene el arranque; los errores por archivo se registran sin perder otras
+imágenes. El directorio debe ser exclusivo de EDISON: no se cubren escritores externos, varias
+instancias ni cambios de capitalización durante la reconciliación.
+
+SR3 se verifica para bajas completas y se comunican explícitamente los fallos recuperables. La
+aceptación académica de un residuo físico durante un fallo permanente requiere consulta a la
+cátedra; la recuperación elegida es una garantía adicional del equipo.
+
+**Validación de bajas y recuperación de imágenes.** `Servidor.Tests` es un ejecutable .NET 8,
+sin framework adicional, que devuelve un código distinto de cero si falla una aserción. Dobles de
+repositorio y decoradores exclusivos de pruebas permiten provocar ventanas concretas sin cambiar
+el código de producción. Los casos verificados son:
+
+| Escenario y preparación ejecutada | Esperado y observado | Resultado y evidencia |
 |---|---|---|
-| CR4/SR3; imagen opcional en CR2 | `Apartar` retorna sin error cuando `File.Exists` da false | Una referencia ausente/inaccesible se confundía con no tener imagen y se permitía el DELETE. Solo el nombre vacío representa ausencia legítima; una referencia no vacía debe poder apartarse |
-| SR3 y recuperación tras SQL fallido | `Apartar` mueve con `overwrite: true` | Una copia `.baja` previa podía perderse. Se rechaza la colisión sin tocar SQL ni ninguna copia |
-| D6: no anunciar una baja incompleta como completa | `Descartar` registra el error; CMD 12 devuelve siempre OK | Bloqueando el `.baja`, el modelo desaparecía pero el cliente recibía éxito total. Se comunica el resultado parcial sin recrear un modelo ya eliminado |
-| Persistencia OB2-3; conservar error SQL | `Restaurar` registra fallos; el servicio relanza SQL | El error SQL ya se preservaba. Se explicita si queda recuperación pendiente; se conserva `.baja`, se diagnostica y se reintenta al arrancar |
-| Integridad de imágenes referenciadas | `Reconciliar` compara nombres con el set sensible a mayúsculas | En Windows borraba una imagen válida si la referencia usaba otra capitalización. También se comprobó un contenedor Linux sobre bind mount insensible. La comparación se ajusta a la carpeta real, no al SO del proceso |
-| Diagnóstico de corrupción externa | La referencia sin original ni `.baja` no producía aviso | Se informa la falta o inaccesibilidad, sin borrar la fila, inventar bytes ni declarar restauración exitosa |
+| Baja con imagen por servicio y MySQL reales | Fila, imagen y `.baja` ausentes; una actividad | PASS; suite y modo `--mysql` |
+| Baja sin imagen | DELETE correcto sin archivos inventados | PASS; suite y `--mysql` |
+| Reserva Pendiente/Confirmada o solicitante ajeno | Rechazo antes de tocar archivo o SQL | PASS; suite; reservas activas también en MySQL |
+| Referencia ausente, colisión de `.baja`, bloqueo y montaje de solo lectura | No se ejecuta DELETE ni se sobrescribe la copia | PASS; suite y Linux `--permisos` |
+| Trigger BEFORE DELETE con error 1644 | Rollback, misma excepción, bytes restaurados y ninguna baja registrada | PASS; `--mysql` |
+| Bloqueo de `.baja` después del commit; CMD 12 por sesión TCP | Limpieza pendiente explícita, siguiente comando válido; al liberar y reconciliar se elimina | PASS; suite, `--mysql` y `--permisos` |
+| Error SQL y restauración bloqueada | Se conservan fila, `.baja` y excepción 1644; al liberar se restauran los bytes | PASS; suite y `--mysql` |
+| Terminación de proceso antes del DELETE/commit | Fila vigente e imagen restaurada sin actividad de baja | PASS; `--mysql` |
+| Terminación después del commit y antes de descartar | Fila ausente, `.baja` eliminado y una sola baja registrada | PASS; `--mysql` |
+| Reconciliación repetida con conflictos, ausencias, temporales, huérfanos y permisos | Recuperación o limpieza sin perder imágenes válidas; diagnósticos explícitos | PASS; suite, Linux nativo, bind mount y `--permisos` |
+| Barreras durante baja y consulta, modificación, asociación, reserva o descarga concurrentes | Exclusión sin huérfanos; reserva activa impide baja; descarga íntegra o error controlado | PASS; suite determinista y sesiones TCP para respuesta parcial |
+| Servidor Docker con login y descarga de 65537 bytes; reinicio y recreación de servidor/MySQL | Usuario, referencia e imagen idénticos desde host y TCP usando el mismo volumen y montajes | PASS; script Docker |
 
-Las tres primeras deficiencias, la pérdida por capitalización y el diagnóstico ausente se
-reprodujeron: **20 PASS y 5 FAIL** sobre 25 pruebas del comportamiento original. El mecanismo
-anterior ya restauraba correctamente un rollback normal y conservaba la copia si fallaba
-restaurar. No se presenta esa parte como una nueva corrección ni toda excepción absorbida como defecto.
+El 22/10/2026 el subconjunto de imágenes obtuvo **26 PASS / 0 FAIL** en Windows y **22 PASS / 0 FAIL /
+4 NO APLICA** en Linux nativo y sobre bind mount. Los cuatro casos omitidos dependen de bloqueos
+exclusivos de Windows; en Linux se probaron además apartar, descartar, restaurar y reconciliar en un
+montaje real de solo lectura. Release compiló sin errores ni advertencias. Entorno: Windows build
+26300, SDK 10.0.401, runtime 8.0.31; Docker Engine 28.5.2, MySQL 8.4.11 y Debian 12/runtime 8.0.32.
 
-**Implementación y garantía.**
-
-- `ImagenesEnDisco.Apartar`: `File.Move` sin sobrescritura ni comprobación previa que oculte errores.
-  Si falla por ausencia, permisos, bloqueo o colisión, no se intenta el DELETE.
-- `Descartar` y `Restaurar`: devuelven si se completó la operación y registran los errores de disco.
-  El nombre vacío sigue siendo válido para un modelo sin imagen. Descartar un archivo ya ausente
-  y restaurar una imagen ya restaurada son idempotentes.
-- `ServicioDeModelos.EliminarModeloAsync`: devuelve `false` únicamente cuando el DELETE terminó
-  correctamente y la limpieza física quedó pendiente. Ante excepción SQL intenta restaurar y
-  relanza **la misma excepción**; el error de restauración no la reemplaza.
-- `EjecutorDeComandos.BajaDeModeloAsync`: mantiene OK en el caso completo. El parcial utiliza ER
-  existente, con el texto: «El modelo fue eliminado, pero la limpieza de su imagen queda pendiente.
-  Se reintentará al iniciar el servidor.» La sesión continúa sincronizada. No se agregan estados ni
-  campos al protocolo y no se induce a reintentar suponiendo que el modelo sigue existiendo.
-- `Reconciliar`: la referencia explícita se protege antes de interpretar sufijos. Un `.baja` de
-  imagen referenciada se restaura; sin referencia se descarta. Si existen original y `.baja`, se
-  conservan ambos y se diagnostica el conflicto para revisión, sin decidir arbitrariamente qué
-  bytes son válidos. Se limpian temporales y huérfanos y se avisa sobre referencias inaccesibles.
-- La sensibilidad a mayúsculas se comprueba con un temporal vacío de nombre único, comparando
-  una variante del nombre en la misma carpeta y eliminándolo en `finally`. Una interrupción deja
-  un `.tmp` recuperable por la limpieza existente. Si la comprobación falla, se registra y se usa
-  comparación conservadora insensible: puede conservar un residuo, pero evita borrar una posible
-  imagen válida. Esto cubre también los bind mounts de Windows usados desde Linux.
-
-**Concurrencia y alternativas.** Se conserva el alcance de `CandadoGlobal` y una sola instancia:
-validar → apartar → DELETE/actividad transaccionales → descartar o restaurar permanecen dentro de
-la misma sección crítica. Así una modificación, asociación de imagen o nueva reserva no observa
-el intervalo con la imagen apartada. No se copia el marcado temporal de OB1: con MySQL haría falta
-coordinar ese estado y más ventanas de fallo. El coste es serializar también operaciones cortas
-de metadatos de archivos; no se afirma que esas APIs sean asíncronas. Una descarga ya abierta
-termina por `FileShare.Delete`; si la baja gana antes de abrir, se responde imagen no disponible.
-Una reserva pendiente previa o la resolución que gana el candado impiden la baja por reservas
-activas. No se alteran stock, CTS ni transiciones. Se descartan borrar antes de SQL (pérdida ante
-rollback), reconstruir memoria tras commit (no revierte MySQL) y agregar colas o coordinadores de
-transacciones. El fix modifica resultados y comprobaciones del mecanismo existente.
-
-**Límites.** No existe atomicidad distribuida MySQL/disco ni garantía de borrado físico ante permisos
-permanentes, disco averiado o corte de energía. Tras un DELETE confirmado no se resucita la fila:
-el residuo permanece apartado hasta que vuelva a ser posible borrarlo y se reinicie el servidor.
-Una restauración bloqueada deja la imagen temporalmente no descargable, pero conserva su copia
-para el próximo arranque. Si ambas copias faltan, hacen falta una copia de seguridad y revisión
-humana. Si el commit arroja una excepción de resultado incierto, conservar/restaurar la imagen es
-la opción segura; al reiniciar MySQL decide si es referenciada o huérfana. No hay reintentos
-continuos en segundo plano. Si ni siquiera se puede enumerar la carpeta, el arranque falla con el
-manejador de errores existente; los fallos por archivo se registran sin borrar otras imágenes.
-El directorio debe ser exclusivo de EDISON. No se cubren escritores externos, varias instancias
-ni el cambio de política de capitalización mientras corre la reconciliación.
-
-SR3 queda comprobado para bajas completas y con tratamiento explícito de los fallos recuperables.
-La aceptación académica de un residuo físico durante un fallo permanente sigue siendo una duda
-normativa para la cátedra; no se declara como nueva exigencia docente la recuperación elegida.
-
-**Pruebas reproducibles.** `Servidor.Tests` es un ejecutable .NET 8 que devuelve código distinto de
-cero si falla una aserción; no usa un framework nuevo. Su acceso a clases internas se declara en
-`Servidor.csproj`. No se modifican las implementaciones para inyectar fallos: dobles de repositorio
-y un decorador exclusivo de pruebas permiten alcanzar cada ventana. Los logs y datos se generan
-bajo `datos/`, ya ignorado, y no se versionan.
-
-```powershell
-dotnet build -c Release
-dotnet run --project Servidor.Tests -c Release
-pwsh -File Servidor.Tests/Probar-Docker.ps1
-```
-
-El script crea nombres únicos, MySQL 8.4 en volumen nuevo, red y servidor exclusivos. Usa las
-credenciales públicas de prueba que contiene, sin leer `.env`; comprueba etiquetas antes de
-retirar sus recursos. Conserva `datos/edison-h04-<id>/salida.log`, transcripción PowerShell, publicación y datos como
-evidencia local. No toca el MySQL ni volúmenes preexistentes. Requiere Docker Linux, .NET SDK con
-target net8.0 y PowerShell 7. Se vuelve a ejecutar sobre una base nueva cada vez.
-
-**Resultados de esta revisión (22/10/2026).** Windows 11 build 26300, SDK 10.0.401 compilando
-net8.0 y runtime 8.0.31; Docker Engine 28.5.2, MySQL 8.4.11 y Debian 12 con runtime 8.0.32.
-La suite final agrega la carrera con resolución: **26 PASS / 0 FAIL** en Windows; **22 PASS / 0
-FAIL / 4 NO APLICA** tanto en Linux nativo como sobre el bind mount. Los cuatro NO APLICA son
-bloqueos exclusivos de Windows: en Linux se ejecutan además fallos reales de montaje de solo
-lectura para apartar, descartar, restaurar y reconciliar. La compilación Release tiene cero
-advertencias y cero errores.
-
-| ID | Preparación y pasos efectivamente ejecutados | Esperado → observado | Estado/evidencia |
-|---|---|---|---|
-| I01 | Modelo con imagen; baja por servicio y repositorio MySQL reales | Fila, imagen y `.baja` ausentes; una actividad → coinciden | PASS; suite y modo `--mysql` |
-| I02 | Modelo con nombre de imagen vacío; baja | DELETE y sin archivos inventados → coincide | PASS; suite y `--mysql` |
-| I03 | Pendiente/Confirmada y solicitante ajeno; intentar baja | Rechazo antes de tocar archivo/SQL → coinciden | PASS; suite; activas también en MySQL |
-| I04 | Referencia sin archivo, `.baja` anterior, bloqueo Windows y mount read-only | No DELETE ni sobrescritura → coinciden | PASS; suite, Linux `--permisos` |
-| I05 | Trigger BEFORE DELETE con SIGNAL 45000 (error 1644) | Rollback, misma excepción SQL, bytes restaurados, sin actividad de baja → coinciden | PASS; `--mysql` |
-| I06 | Bloquear `.baja` después del commit real; CMD 12 también por sesión TCP de prueba | SQL confirmado, limpieza pendiente, ER explícito, siguiente CMD válido; liberar y reconciliar → coinciden | PASS; suite, `--mysql`, `--permisos` |
-| I07 | Trigger de fallo SQL más bloqueo del archivo apartado | Misma excepción 1644, fila y `.baja` conservados; liberar y reconciliar restaura bytes → coinciden | PASS; suite y `--mysql` |
-| I08 | Proceso hijo con servicio real detenido por decorador antes del DELETE; terminarlo y reconciliar | Fila vigente y restauración íntegra sin baja registrada → coinciden | PASS; `--mysql` (interrupción de proceso real, ventana instrumentada solo en pruebas) |
-| I09 | Mismo mecanismo después del commit MySQL y antes de Descartar; terminar y reconciliar | Fila ausente, `.baja` eliminado, una baja registrada → coinciden | PASS; `--mysql` |
-| I10 | Repetir reconciliación con `.baja` referenciado/no referenciado, conflicto, referencia ausente, temporal, huérfano y permisos | Recupera/limpia sin perder imágenes válidas; conflictos y ausencias se diagnostican → coinciden | PASS; suite, Linux nativo, bind mount y `--permisos` |
-| I11 | Barreras TaskCompletionSource durante baja; consulta, modificación, asociación y reserva concurrentes; resolución primero; descarga abierta/tardía | Exclusión, sin asociaciones/reservas huérfanas, reserva activa impide baja; descarga íntegra o error controlado → coinciden | PASS; suite determinista (repositorios dobles), sesiones TCP para parcial |
-| I12 | Servidor Docker real: login y descarga de 65537 bytes; reiniciar; recrear servidor y MySQL usando el mismo volumen y mounts de la prueba | Referencias, usuario e imagen idénticos desde host y TCP → coinciden tras arranque, restart y recreación | PASS; `datos/edison-h04-e044d7d9aa05/salida.log` |
-
-La ejecución completa `edison-h04-e044d7d9aa05` finalizó con código 0. `salida.log` registra explícitamente stdout/stderr de las tres suites, MySQL, permisos y los tres accesos TCP de I12; `ejecucion.log` conserva la transcripción PowerShell. Los recursos Docker exclusivos del script se retiraron al terminar; los datos y logs locales se conservan. Los errores inducidos de SQL/disco y las conexiones rechazadas mientras MySQL arranca forman parte de la preparación, no son aserciones fallidas.
-
-Las ventanas I08/I09 prueban terminación de un proceso que ejecuta el servicio y el repositorio
-reales con MySQL Docker, no un SIGKILL aleatorio del binario Servidor. No simulan corte físico de
-energía ni corrupción del disco. Llenado físico del disco, pérdida de confirmación en red durante
-el commit y denegación total de enumeración quedan NO COMPROBADOS: no se infiere PASS del código. El primer ensayo I12 encontró una espera defectuosa del script
-que leía mensajes de un arranque anterior; se corrigió para filtrar por `State.StartedAt` antes de
-repetirlo. No se cuenta ese primer ensayo como PASS de recreación.
-
-**Pendientes.** Revisión personal del equipo, commits/push e integración manual a `develop` mediante merge
-`--no-ff` por el usuario, sin PR y conservando la rama. En fase 6 se repiten despliegue completo cliente/servidor,
-cargas concurrentes reales, cambio de imagen por CMD 15 y regresión de stock/cancelación/cierre.
-No se declara completada esa fase ni se autoriza iniciar H-02/H-03 con esta auditoría.
+Las interrupciones terminan procesos que ejecutan el servicio y repositorio reales, con barreras
+solo en pruebas. No equivalen a corte de energía ni corrupción del disco. Llenado físico del disco,
+pérdida de respuesta de commit en la red y denegación total de enumeración quedan **NO COMPROBADOS**.
+Los registros stdout/stderr y la transcripción se conservan en el directorio generado bajo `datos/`.
+El script filtra los logs de cada arranque por `State.StartedAt` para no confundir mensajes antiguos
+con disponibilidad actual. Las pruebas se reproducen con los comandos de la sección 3.5.1.
 
 ### 3.5 Reservas cancelables y comprobantes (requerimiento 5)
 
@@ -508,29 +464,160 @@ la cuenta de las esperas:
   veces con 10 s de pausa. Cada reintento tiene su propio CTS, así que el usuario puede cancelarlo
   igual que la espera original.
 
-**Comprobante** (`Servidor/ComprobantesEnDisco.cs`, detrás del puerto `IGeneradorDeComprobantes`):
+**Beneficio frente a la entrega 1.** La cancelación termina inmediatamente la espera y el apagado
+conserva las reservas pendientes. La generación del comprobante se realiza después del commit,
+fuera del candado del dominio, para no retener a otros clientes mientras se escribe el disco.
 
-- Cada reserva confirmada genera `DIRECTORIO_COMPROBANTES/<usuario>/<idReserva>.txt`, con id,
-  usuario, modelo, precio y fechas de solicitud y de confirmación, en hora local y con su zona.
-- El texto se arma a mano: no pasa por ningún serializador.
-- Se escribe en un `.tmp` y después se mueve, para no dejar un comprobante a medias.
-- El nombre de usuario se usa como carpeta, con estas reglas:
-  - el registro solo acepta nombres válidos como carpeta, así que lo normal es usar el nombre tal
-    cual;
-  - un nombre que no sirve (de un usuario anterior a esa regla) se escribe con escapes `%XXXX`. Esto
-    aplica a los separadores, los caracteres que Windows no admite, el `.` o el espacio en los
-    extremos y los nombres reservados, con el criterio de Windows en cualquier sistema operativo.
-    Como el `%` también se escapa, dos usuarios distintos nunca comparten carpeta;
-  - se verifica que la ruta final (`Path.GetFullPath`) quede dentro de `DIRECTORIO_COMPROBANTES`.
-- Se genera después de confirmar en la base y fuera del candado, para no retener a los demás clientes
-  mientras se escribe el disco. Si falla, se registra en la consola y la confirmación no se revierte
-  (sección 5).
+### 3.5.1 Generación y recuperación de comprobantes de reservas aprobadas
 
-**Beneficio frente a la entrega 1.**
+**Información histórica.** Al aprobar, `Reserva.Confirmar(precio)` conserva `PrecioAprobado` y
+`FechaAprobacion` (UTC). `MysqlRepositorioDeReservas` guarda `precio_aprobado` (`DECIMAL(12,2)`) y
+`fecha_aprobacion` (`DATETIME`) junto con el estado Confirmada y la actividad Compra, en la misma
+transacción. El usuario, el nombre histórico del modelo y la fecha de solicitud ya pertenecían a
+la reserva. `DatosDeComprobante` reúne esos datos en una lectura inmutable, independiente del
+estado actual del modelo y de la reserva. No se necesita una tabla adicional ni un ORM.
 
-- Una cancelación libera de inmediato el recurso de la espera.
-- El apagado no pierde reservas.
-- Cada reserva aprobada deja un comprobante que se puede ver desde el host (sección 4).
+Una cancelación posterior actualiza estado y `UltimaActualizacion`, pero conserva el precio y la
+fecha de aprobación. El UPDATE mantiene los primeros valores no nulos. Modificar el precio del
+modelo no altera el precio aprobado; eliminar el modelo deja su FK en NULL y conserva su nombre.
+El comprobante acredita la aprobación que ocurrió: no pretende mostrar el estado vigente, que
+se consulta mediante CR9. Cancelar mientras estaba Pendiente y rechazar por falta de stock no
+completan estos datos ni generan Compra o comprobante.
+
+**Archivo y publicación.** `ComprobantesEnDisco`, detrás de `IGeneradorDeComprobantes`, arma a mano
+un TXT UTF-8 con id, usuario, modelo, precio y fechas de solicitud y aprobación. Las fechas se
+muestran en hora local, con desfase y zona; su persistencia sigue siendo UTC. La ruta permanece
+`DIRECTORIO_COMPROBANTES/<usuario>/<idReserva>.txt` y es accesible desde el host (sección 4).
+
+Los nombres admitidos se usan tal cual como carpeta. Para usuarios históricos con separadores,
+caracteres inválidos, extremos con punto/espacio o nombres reservados de Windows se mantienen
+escapes `%XXXX`, con el mismo criterio en todos los sistemas. El `%` también se escapa para evitar
+colisiones entre nombres literales y escapados. `Path.GetFullPath` verifica que la ruta permanezca
+dentro del directorio configurado. Se presupone un directorio exclusivo, sin enlaces o escrituras
+externas; se mantiene una sola instancia del servidor.
+
+El directorio se crea al generar, de modo que su indisponibilidad no impida construir el servidor.
+Cada intento escribe un temporal único junto al destino, con `FileStream` asíncrono, lo cierra y lo
+publica con `File.Move` sin sobrescribir. Se limpian los temporales incompletos de esa reserva,
+tanto del formato anterior como del actual, y el temporal propio en `finally`. Un `SemaphoreSlim`
+del generador coordina publicación y limpieza entre intentos concurrentes sin tomar el candado
+global. Un TXT existente que coincide se conserva sin reescribir; si difiere, se informa y también
+se conserva para revisión (puede usar otro formato, saltos de línea o zona horaria).
+
+**Fallo y recuperación.** Una falla de directorio, permisos, escritura o publicación se registra
+con el id de reserva. La confirmación y la Compra ya persistidas continúan vigentes. Al iniciar,
+después de reconciliar imágenes y antes de reprogramar pendientes y aceptar clientes,
+`ServicioDeReservas.RecuperarComprobantesAsync` consulta Confirmadas y Canceladas y usa solamente
+aprobaciones con ambos datos históricos. Recupera archivos faltantes sin volver a confirmar,
+registrar compras, cambiar stock ni modificar SQL. La aprobación seguida de cancelación conserva
+y puede recuperar el mismo documento, incluso si el modelo fue eliminado.
+
+La operación tiene un presupuesto cancelable de **5 s**, compartido por consulta, verificación y
+escritura. Atiende también al token de apagado. El límite es cooperativo: no garantiza interrumpir
+una llamada sincrónica del sistema de archivos bloqueada en el sistema operativo. No se crean
+tareas de reintento perpetuas. Si se agota el presupuesto o persiste un fallo, queda diagnosticado
+y se reintenta en el siguiente arranque después de restablecer el almacenamiento. Un historial
+muy grande puede agotar el presupuesto verificando los mismos archivos en sucesivos arranques y
+dejar elementos finales sin recorrer; para ese volumen se necesitaría ampliar la estrategia.
+
+**Reservas anteriores.** Los dos campos admiten NULL. No se infieren precio histórico ni fecha de
+aprobación a partir del precio actual, de `UltimaActualizacion` o de actividades sin vínculo unívoco
+con la reserva. Sin los datos suficientes no se fabrica un comprobante: se informa la cantidad de
+reservas omitidas y se preserva cualquier TXT histórico existente. Una Cancelada sin datos pudo
+haber sido cancelada antes de aprobarse; no se afirma que le falte un comprobante legítimo.
+
+**Migración de una base existente.** `db/init.sql` contiene las columnas para volúmenes vacíos.
+`db/migrations/001_datos_de_aprobacion.sql` comprueba cada columna en `information_schema` y agrega
+solo la ausente. Es no destructivo e idempotente; si se interrumpe entre los ALTER, puede repetirse.
+No rellena valores ni cambia filas antiguas. Docker no vuelve a ejecutar `init.sql` sobre un
+volumen inicializado. Antes de iniciar esta versión sobre una base existente, detener el servidor,
+respaldar la base y aplicar explícitamente la migración, conservando volumen y archivos.
+
+Con Compose, desde la raíz del repositorio:
+
+```powershell
+Get-Content db/migrations/001_datos_de_aprobacion.sql -Raw | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root edison'
+```
+
+Para el despliegue manual cuyo contenedor MySQL se llama `edison-mysql`:
+
+```powershell
+Get-Content db/migrations/001_datos_de_aprobacion.sql -Raw | docker exec -i edison-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root edison'
+```
+
+Después de aplicar la migración, verificar las columnas antes de iniciar la aplicación actualizada.
+Con Compose:
+
+```powershell
+docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root edison -e "SHOW COLUMNS FROM reservas;"'
+```
+
+Con el contenedor del despliegue manual:
+
+```powershell
+docker exec -i edison-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root edison -e "SHOW COLUMNS FROM reservas;"'
+```
+
+Deben aparecer `precio_aprobado` de tipo `decimal(12,2)` y `fecha_aprobacion` de tipo `datetime`,
+ambas con `Null = YES`. Comprobar el éxito de la migración y de esta consulta; si falla un comando
+o falta una columna, mantener detenido el servidor actualizado hasta resolverlo. Con las columnas
+verificadas, iniciar la aplicación siguiendo el recorrido elegido del README.
+
+Los comandos usan la contraseña ya configurada dentro del contenedor, sin imprimirla. Un
+healthcheck que solo consulta las tablas no certifica estas columnas. La aplicación no ejecuta
+migraciones automáticamente ni borra volúmenes.
+
+**Validación.** Se ejecutan los siguientes comandos sobre datos aislados:
+
+```powershell
+dotnet build -c Release
+dotnet run --project Servidor.Tests -c Release
+pwsh -File Servidor.Tests/Probar-Docker.ps1 -Comprobantes
+```
+
+El script crea MySQL 8.4, volumen, red y servidor con nombres únicos. Usa credenciales públicas de
+prueba, no lee `.env` y comprueba etiquetas antes de retirar sus recursos. Mantiene logs, datos y
+publicación bajo `datos/`; no modifica bases ni montajes preexistentes. Requiere Docker Linux,
+PowerShell 7 y SDK .NET con target net8.0. El modo sin `-Comprobantes` conserva la prueba de imágenes.
+El modo ampliado parte de un esquema anterior, inserta una reserva histórica y aplica la migración
+dos veces antes de probar el código actual.
+
+Resultados del 23/10/2026: **43 PASS / 0 FAIL** en Windows (26 casos de imágenes y 17 de
+comprobantes/reservas), y **39 PASS / 0 FAIL / 4 NO APLICA** tanto en Linux nativo como sobre bind
+mount. Los cuatro omitidos siguen siendo bloqueos propios de Windows. Los escenarios adicionales
+con MySQL, interrupción de proceso, permisos y Docker también finalizaron correctamente. Release
+y publicación de pruebas compilaron sin errores ni advertencias, en el entorno descrito en 3.4.1.
+
+| Escenario ejecutado | Esperado y observado | Resultado y evidencia |
+|---|---|---|
+| Aprobación normal con MySQL | Estado, datos históricos y una Compra persistidos; TXT auténtico | PASS; suite y modo `--comprobantes-mysql` |
+| Escritura fallida después del commit; restablecer almacenamiento | Aprobación conservada y recuperación sin otra Compra | PASS; suite y MySQL; permisos también con bind mount Linux de solo lectura |
+| Terminar proceso después del commit y antes de generar | SQL confirmado, TXT ausente; otro servicio recupera sin confirmar otra vez | PASS; MySQL real, barrera exclusiva de pruebas |
+| Aprobación y cancelación posterior | Fecha y precio originales conservados; TXT histórico recuperable | PASS; suite y MySQL |
+| Cambiar precio del modelo a 900 después de aprobar a 100 | Recuperación con precio 100 | PASS; suite y MySQL |
+| Cancelar y luego eliminar el modelo | FK NULL; nombre, precio y fecha permiten recuperar el TXT | PASS; suite y MySQL |
+| Repetir recuperación y ejecutarla concurrentemente | Un TXT, misma marca de escritura y una Compra; sin modificación SQL | PASS; suite y seis recuperaciones concurrentes con MySQL |
+| Filas anteriores sin precio/fecha de aprobación y TXT histórico existente | No se inventan datos ni se sobrescribe el documento | PASS; suite y migración aplicada dos veces sobre esquema anterior |
+| Usuario histórico con separador y otros nombres problemáticos | Carpeta escapada segura y texto con identidad original | PASS; suite y usuario histórico real en MySQL |
+| Temporal incompleto y destino ocupado por un directorio | No se publica el parcial; se limpia y el siguiente intento genera el TXT | PASS; suite; temporal también recuperado tras recreación Docker |
+| Presupuesto de arranque y apagado | Cancelación observada sin revertir aprobación | PASS; suite con generador cancelable |
+| Trigger que rechaza insertar Compra | Rollback conjunto de estado y datos de aprobación | PASS; MySQL real |
+| Cancelación de Pendiente, última unidad y reinicio de pendiente | Sin Compra/TXT al cancelar; una aprobación y un rechazo; pendiente reprogramada | PASS; suite y MySQL |
+| Listado e historial después de cancelar | Estado Cancelada visible y Compra original única | PASS; MySQL real |
+| Arranque, reinicio y recreación de servidor/MySQL con el mismo volumen y bind mounts | Dos aprobaciones recuperadas, incluida una cancelada con modelo eliminado; hashes idénticos, sin temporales | PASS; modo Docker ampliado y descarga de imagen por TCP |
+
+La ejecución ampliada completa terminó con código 0. Una ejecución anterior agotó la espera de
+disponibilidad durante la recreación y no se cuenta como PASS de ese escenario; se añadieron logs
+de estado y marcas temporales ante fallos, y la repetición completa verificó la recreación.
+Se conservaron ambos registros, sin atribuir una causa no comprobada al primer intento.
+
+No hay una transacción atómica entre MySQL y archivos. El renombrado evita publicar un temporal
+parcial durante el funcionamiento normal, pero no certifica durabilidad física ante un corte de
+energía. Un disco permanentemente inaccesible, datos históricos insuficientes o un TXT existente
+distinto requieren intervención. No se simularon disco físicamente lleno, fallo del hardware ni
+pérdida de respuesta del commit en la red. La letra exige el comprobante de cada aprobación; los
+datos históricos y la recuperación al iniciar son garantías adicionales elegidas por el equipo.
+Estas pruebas focalizadas no completan la regresión integral de fase 6.
 
 ## 4. Docker
 
@@ -576,9 +663,9 @@ Solo se publica el puerto del servidor al host (8080 por defecto, configurable e
 `EDISON_PUERTO_HOST`). MySQL no publica 3306 y el cliente no publica ningún puerto. Un cliente en
 host usa el puerto publicado; un cliente dentro de la red usa siempre el puerto interno.
 
-MySQL 8.4 permanece en un contenedor independiente. `db/init.sql`, sin cambios, se monta en solo
+MySQL 8.4 permanece en un contenedor independiente. `db/init.sql` se monta en solo
 lectura en `/docker-entrypoint-initdb.d/init.sql`. Se ejecuta una vez cuando el volumen está vacío;
-no actualiza esquemas de volúmenes anteriores. El healthcheck de Compose y la espera manual
+no actualiza esquemas de volúmenes anteriores; su migración se explica en 3.5.1. El healthcheck de Compose y la espera manual
 abren una conexión **TCP autenticada como la aplicación** y consultan las cuatro tablas.
 No se usa solo `mysqladmin ping`, que puede dar éxito incluso con autenticación rechazada.
 `depends_on: service_healthy` demora el arranque del servidor; no garantiza disponibilidad futura.
@@ -636,11 +723,10 @@ al proceso. Las descargas compartidas pueden sobrescribirse si tienen el mismo n
 los archivos pueden pertenecer a root por el usuario predeterminado del SDK. Las etiquetas de
 imágenes elegidas reciben actualizaciones.
 
-La integración Docker es una verificación acotada de esta fase, no la regresión exhaustiva
-de la fase 6. Los riesgos H-02/H-03
-(fallo o interrupción entre confirmación y comprobante, sin recuperación durable) y H-04
-(fallos al limpiar/restaurar imágenes) siguen pendientes de evaluación normativa/regresión.
-Docker no resuelve esas ventanas y no se cambió la semántica de reservas para ocultarlas.
+La integración Docker comprueba persistencia y recuperación con reinicio y recreación; no completa
+la regresión exhaustiva de fase 6. Docker por sí solo no coordina MySQL y disco: las políticas de
+imágenes y comprobantes se describen en 3.4.1 y 3.5.1. Se conservan las limitaciones ante fallos
+permanentes, datos antiguos insuficientes y operaciones de commit con resultado incierto.
 
 
 ## 5. Supuestos
@@ -652,7 +738,8 @@ Docker no resuelve esas ventanas y no se cambió la semántica de reservas para 
    servidor estaba apagado, se resuelven apenas arranca.
 3. **El comprobante no revierte la confirmación.** Se genera después de confirmar la reserva en la
    base. Si escribirlo falla (por ejemplo, disco lleno), el error se registra en la consola del
-   servidor y la reserva sigue Confirmada.
+   servidor y la reserva sigue Confirmada. El precio y la fecha de aprobación persistidos permiten
+   recuperar el TXT faltante al iniciar; la recuperación no registra otra Compra (sección 3.5.1).
 4. **Cancelar una reserva ya confirmada no borra su comprobante.** Como en la entrega 1, una reserva
    confirmada se puede cancelar. El comprobante documenta que la aprobación ocurrió, y el estado
    vigente se consulta en *Mis reservas* (CR9).
@@ -681,9 +768,11 @@ Docker no resuelve esas ventanas y no se cambió la semántica de reservas para 
 
 1. **MySQL caído durante más de 40 s al vencer el plazo de una reserva.** Agotados los 5 intentos,
    la reserva queda Pendiente hasta el próximo arranque del servidor, que la reprograma.
-2. **Terminación forzada entre la confirmación y el comprobante.** Si el proceso muere de golpe
-   (SIGKILL o corte de energía) justo después de confirmar una reserva en la base, el comprobante
-   puede no escribirse, y no se regenera.
+2. **Recuperación limitada por datos y almacenamiento.** Una terminación tras el commit puede dejar
+   el TXT pendiente: se recupera al iniciar si existen los datos históricos y el almacenamiento
+   responde. Reservas antiguas sin precio o fecha de aprobación no pueden reconstruirse con
+   autenticidad. Un TXT existente distinto se conserva para revisión, y fallos permanentes o el
+   agotamiento del presupuesto de arranque requieren intervención o un próximo reinicio (3.5.1).
 3. **Subida de imagen a un modelo ajeno o inexistente.** El modelo y el permiso se validan cuando
    termina la recepción del archivo, no con el anuncio. Un usuario puede transferir hasta 10 MiB que
    después se descartan con un `ER`: el archivo se borra y no queda huérfano.
@@ -700,10 +789,10 @@ Las intervenciones cuya revisión humana sigue pendiente se indican expresamente
 
 | Contexto de uso | Sobre qué parte | Verificación |
 |---|---|---|
-| Análisis | Revisión del repositorio contra la letra y el plan de trabajo, para detectar faltantes y errores en lo ya integrado | Se discutió cada hallazgo antes de corregirlo. Invertir el orden de la baja se descartó porque rompía la garantía de SR3. Después se resolvió con la baja recuperable que propuso el informe de la sección 2.4 |
-| Correcciones del informe del equipo | Implementación de las correcciones pendientes del informe de auditoría (sección 2.4) | Cada una se reprodujo y se volvió a probar con MySQL real: triggers que hacen fallar DELETE y UPDATE, usuarios heredados insertados en la base, carpeta de imágenes desordenada antes de arrancar |
+| Análisis | Revisión del repositorio contra la letra y el plan de trabajo, para detectar faltantes y errores en lo ya integrado | Se discutió cada observación antes de corregirla. Invertir el orden de la baja se descartó porque rompía la garantía de SR3. Se adoptó la baja recuperable explicada en la sección 2.4 |
+| Coordinación de persistencia | Implementación de las correcciones de la sección 2.4 | Cada una se reprodujo y se volvió a probar con MySQL real: triggers que hacen fallar DELETE y UPDATE, usuarios heredados insertados en la base, carpeta de imágenes desordenada antes de arrancar |
 | Asistencia de git | Resolución de los conflictos de un `git pull` entre los cambios locales y las fases 1 a 4 | Se verificó que el código resultante quedara idéntico al de `develop` |
-| Auditoría | Revisión de todo el código por áreas (protocolo, servidor, dominio y persistencia, cliente), con subagentes de Claude Code en modo solo lectura | Cada hallazgo se contrastó con el código antes de corregirlo. Se descartaron los que no eran errores (por ejemplo, la regla de stock de la entrega 1) |
+| Revisión técnica | Revisión de todo el código por áreas (protocolo, servidor, dominio y persistencia, cliente), con subagentes de Claude Code en modo solo lectura | Cada observación se contrastó con el código antes de corregirla. Se descartaron los que no eran errores (por ejemplo, la regla de stock de la entrega 1) |
 | Implementación asistida | Las correcciones de las secciones 2.2 y 2.3 | Cada cambio se compiló en Release sin advertencias y se probó contra el servidor real con MySQL en Docker: registro con ñ, reservas confirmadas, rechazadas y canceladas, comprobante, base caída con la sesión viva, reinicio con una reserva pendiente, nombres de usuario inválidos |
 | Herramienta de prueba | Un cliente de prueba descartable que habla el protocolo usando `Common` (no forma parte de la entrega) | Se usó solo para ejecutar los escenarios anteriores |
 | Borrador de documentación | `README.md`, `docs/protocolo.md`, los diagramas PlantUML de `docs/uml/` y este documento | Se revisaron contra el código; los diagramas se exportaron y se controlaron visualmente |
@@ -717,7 +806,7 @@ persistencia MySQL y cancelación de reservas con comprobantes.*
 
 *Herramientas y contexto de uso en Docker (fase 5) y en la regresión (fase 6).*
 
-### Auditoría H-04: revisión del equipo pendiente
+### Asistencia en gestión de imágenes: revisión personal pendiente
 
 **Herramienta:** Codex (OpenAI), 22 de octubre de 2026.
 
@@ -727,3 +816,14 @@ aisladas, ejecución de compilación Release y escenarios MySQL/Docker, y borrad
 Los resultados automáticos y sus límites se detallan en 3.4.1. La revisión académica personal del
 equipo y su capacidad de explicar y defender los cambios quedan pendientes; no se atribuye esta
 intervención a un integrante ni se afirma una verificación humana que todavía no ocurrió.
+
+### Asistencia en comprobantes y documentación: revisión personal pendiente
+
+**Herramienta:** Codex (OpenAI), 23 de octubre de 2026.
+
+**Contexto:** lectura de la letra y documentación del equipo, consultas de Graphify contrastadas
+con el código, implementación de datos históricos de aprobación, migración SQL no destructiva,
+publicación y recuperación de comprobantes, pruebas aisladas de archivos y MySQL/Docker y
+reformulación de este documento. Se preservaron las correcciones docentes y las limitaciones.
+Los resultados automáticos se detallan en 3.5.1. La revisión personal del equipo y la explicación
+académica de los cambios siguen pendientes; no se afirma una validación humana aún no realizada.

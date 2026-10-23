@@ -20,6 +20,21 @@ reserva, genera un comprobante en disco.
 - .NET SDK 8.0
 - Docker: la base de datos corre en un contenedor MySQL 8.4
 
+## Actualizar una instalación MySQL con volumen existente
+
+`init.sql` solo se ejecuta con un volumen vacío; actualizar el código no migra una base existente.
+Antes de iniciar esta versión sobre un volumen ya inicializado:
+
+1. Detener el servidor, conservando MySQL, su volumen y los archivos de imágenes y comprobantes.
+2. Respaldar la base de datos.
+3. Aplicar `db/migrations/001_datos_de_aprobacion.sql` sobre esa base.
+4. Verificar que `reservas` tenga `precio_aprobado` y `fecha_aprobacion`, ambas anulables.
+5. Solo entonces iniciar la aplicación actualizada.
+
+La migración puede repetirse y no completa datos históricos desconocidos. El procedimiento
+detallado, los tipos esperados y los comandos de Compose y ejecución manual están en la
+[sección 3.5.1 de la documentación](docs/obligatorio-2.md#351-generación-y-recuperación-de-comprobantes-de-reservas-aprobadas).
+
 ## Configuración
 
 Las dos aplicaciones se configuran solo con variables de entorno. Si una variable no está definida,
