@@ -166,8 +166,12 @@ internal sealed class EjecutorDeComandos
 
     private async Task<RespuestaDelServidor> BajaDeModeloAsync(Trama solicitud, Usuario usuario)
     {
-        await _modelos.EliminarModeloAsync(solicitud.DatosComoTexto(), usuario);
-        return RespuestaDelServidor.Ok("Modelo eliminado correctamente.");
+        bool limpiezaCompleta = await _modelos.EliminarModeloAsync(solicitud.DatosComoTexto(), usuario);
+        return limpiezaCompleta
+            ? RespuestaDelServidor.Ok("Modelo eliminado correctamente.")
+            : RespuestaDelServidor.Rechazo(
+                "El modelo fue eliminado, pero la limpieza de su imagen queda pendiente. " +
+                "Se reintentará al iniciar el servidor.");
     }
 
     private async Task<RespuestaDelServidor> BuscarModelosAsync(Trama solicitud)

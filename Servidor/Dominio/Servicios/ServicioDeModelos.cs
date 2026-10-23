@@ -83,12 +83,11 @@ public class ServicioDeModelos
         }
     }
 
-    // Se valida la baja, se borra el archivo y recién entonces se borra el modelo de la base.
-    // Si el archivo no se puede borrar la baja falla y el modelo queda como estaba.
-    // La imagen se aparta antes de borrar la fila y se descarta recién con la baja confirmada. Si
-    // no se puede apartar, la baja se rechaza (SR3); si la base falla, la imagen vuelve a su lugar
-    // y el modelo sigue completo.
-    public async Task EliminarModeloAsync(string nombreModelo, Usuario solicitante)
+    // La imagen se aparta antes del DELETE y se descarta después de confirmar. Si no se puede
+    // apartar, no se toca la base; si el DELETE falla, se intenta restaurar conservando el error SQL.
+    // False significa que el modelo YA se eliminó, pero su limpieza física sigue pendiente.
+    // MySQL y disco no son una única transacción.
+    public async Task<bool> EliminarModeloAsync(string nombreModelo, Usuario solicitante)
     {
         await _candado.TomarAsync();
         try
@@ -98,7 +97,7 @@ public class ServicioDeModelos
                 modelo.ValidarBaja(solicitante, await _reservas.ContarActivasAsync(modelo.Id));
             _imagenes.Apartar(nombreArchivoImagen);
             await EliminarConImagenApartadaAsync(modelo, nombreArchivoImagen, solicitante);
-            _imagenes.Descartar(nombreArchivoImagen);
+            return _imagenes.Descartar(nombreArchivoImagen);
         }
         finally
         {
@@ -116,7 +115,13 @@ public class ServicioDeModelos
         }
         catch
         {
-            _imagenes.Restaurar(nombreArchivoImagen);
+            if (!_imagenes.Restaurar(nombreArchivoImagen))
+            {
+                Console.Error.WriteLine(
+                    $"No se pudo completar la restauración tras el error de baja de '{modelo.Nombre}'. " +
+                    "Se conserva la imagen apartada para reconciliar con MySQL al arrancar.");
+            }
+
             throw;
         }
     }

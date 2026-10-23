@@ -8,11 +8,13 @@ public interface IImagenesDeModelos
     // Si no se puede apartar, lanza y la baja no ocurre: un modelo no se borra dejando su imagen (SR3).
     void Apartar(string nombreArchivo);
 
-    // La baja quedó confirmada en la base: la imagen apartada se borra. Una falla solo se registra.
-    void Descartar(string nombreArchivo);
+    // La baja quedó confirmada en la base. Devuelve false y registra si queda limpieza pendiente;
+    // el .baja se conserva para la reconciliación. No revierte el DELETE.
+    bool Descartar(string nombreArchivo);
 
-    // La baja falló: la imagen vuelve a su lugar y el modelo sigue completo. Una falla solo se registra.
-    void Restaurar(string nombreArchivo);
+    // Intenta recuperar la imagen sin sobrescribir el original. Devuelve false y registra si la
+    // recuperación queda pendiente o hay conflicto. Nunca oculta la excepción SQL original.
+    bool Restaurar(string nombreArchivo);
 
     // Al arrancar, con la base como fuente de verdad: borra lo que ningún modelo usa (temporales,
     // huérfanas) y resuelve las bajas interrumpidas según el modelo siga existiendo o no.

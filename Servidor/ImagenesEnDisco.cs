@@ -143,14 +143,11 @@ internal sealed class ImagenesEnDisco : IImagenesDeModelos
         }
 
         string ruta = RutaDe(nombreArchivo);
-        if (!File.Exists(ruta))
-        {
-            return;
-        }
-
         try
         {
-            File.Move(ruta, ruta + SufijoDeBaja, overwrite: true);
+            // Sin File.Exists: también se rechazan referencias ausentes o inaccesibles. Nunca se
+            // sobrescribe una copia recuperable de una baja anterior.
+            File.Move(ruta, ruta + SufijoDeBaja, overwrite: false);
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
@@ -158,64 +155,93 @@ internal sealed class ImagenesEnDisco : IImagenesDeModelos
         }
     }
 
-    public void Descartar(string nombreArchivo)
+    public bool Descartar(string nombreArchivo)
     {
         if (nombreArchivo.Length == 0)
         {
-            return;
+            return true;
         }
 
         string apartada = RutaDe(nombreArchivo) + SufijoDeBaja;
         try
         {
             File.Delete(apartada);
+            return true;
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
-            // El modelo ya no existe: el archivo apartado ocupa lugar pero ningún cliente puede verlo.
-            Console.Error.WriteLine($"No se pudo borrar la imagen apartada '{apartada}': {excepcion.Message}");
+            // El DELETE ya se confirmó: se conserva el .baja y se informa la limpieza pendiente.
+            Console.Error.WriteLine(
+                $"Limpieza pendiente de la imagen apartada '{apartada}'; se reintenta al arrancar: {excepcion.Message}");
+            return false;
         }
     }
 
-    public void Restaurar(string nombreArchivo)
+    public bool Restaurar(string nombreArchivo)
     {
         if (nombreArchivo.Length == 0)
         {
-            return;
+            return true;
         }
 
         string ruta = RutaDe(nombreArchivo);
         string apartada = ruta + SufijoDeBaja;
-        if (!File.Exists(apartada))
-        {
-            return;
-        }
-
         try
         {
+            if (File.Exists(ruta))
+            {
+                if (!File.Exists(apartada))
+                {
+                    return true; // Ya estaba restaurada.
+                }
+
+                // No se puede decidir qué copia es válida: no se sobrescribe ni se borra ninguna.
+                Console.Error.WriteLine(
+                    $"Conflicto de imagen '{nombreArchivo}': existen el original y su .baja; se conservan para revisión.");
+                return false;
+            }
+
             File.Move(apartada, ruta, overwrite: false);
+            return true;
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
-            // No se tapa el error de la base que provocó la restauración: solo se registra este.
-            Console.Error.WriteLine($"No se pudo restaurar la imagen '{nombreArchivo}': {excepcion.Message}");
+            Console.Error.WriteLine(
+                $"Restauración pendiente de la imagen '{nombreArchivo}'; se reintenta al arrancar: {excepcion.Message}");
+            return false;
         }
     }
 
     // Corre antes de aceptar clientes, así ninguna subida o baja está en curso mientras tanto.
     public void Reconciliar(IReadOnlySet<string> imagenesEnUso)
     {
+        // Un bind mount de Windows puede ignorar mayúsculas aunque el servidor corra en Linux.
+        HashSet<string> enUso = new(imagenesEnUso, ComparadorDelDirectorio());
         foreach (string ruta in Directory.EnumerateFiles(_directorio))
         {
             string nombre = Path.GetFileName(ruta);
+            if (enUso.Contains(nombre))
+            {
+                continue;
+            }
+
             if (nombre.EndsWith(SufijoDeBaja, StringComparison.Ordinal))
             {
-                ResolverBajaInterrumpida(nombre[..^SufijoDeBaja.Length], imagenesEnUso);
+                ResolverBajaInterrumpida(nombre[..^SufijoDeBaja.Length], enUso);
             }
-            else if (!imagenesEnUso.Contains(nombre))
+            else
             {
                 Console.WriteLine($"Se borra la imagen '{nombre}': ningún modelo la usa.");
                 IntentarBorrarArchivo(ruta);
+            }
+        }
+
+        foreach (string nombre in enUso)
+        {
+            if (!File.Exists(RutaDe(nombre)))
+            {
+                Console.Error.WriteLine(
+                    $"La imagen referenciada '{nombre}' no está disponible. Revise permisos o restaure una copia; se conserva su referencia.");
             }
         }
     }
@@ -231,6 +257,33 @@ internal sealed class ImagenesEnDisco : IImagenesDeModelos
         else
         {
             Descartar(nombreOriginal);
+        }
+    }
+
+    private StringComparer ComparadorDelDirectorio()
+    {
+        string nombre = $".edison-{Guid.NewGuid():N}.tmp";
+        string ruta = RutaDe(nombre);
+        bool creada = false;
+        try
+        {
+            using FileStream prueba = new(ruta, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            creada = true;
+            return File.Exists(RutaDe(nombre.ToUpperInvariant()))
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            // Sin permisos para comprobarlo se prefiere conservar una posible copia antes que
+            // borrar una imagen válida. La limpieza puede requerir revisión al recuperar el disco.
+            Console.Error.WriteLine(
+                $"No se pudo comprobar la sensibilidad a mayúsculas del directorio; se conserva ante dudas: {excepcion.Message}");
+            return StringComparer.OrdinalIgnoreCase;
+        }
+        finally
+        {
+            if (creada) IntentarBorrarArchivo(ruta);
         }
     }
 
@@ -301,10 +354,8 @@ internal sealed class ImagenesEnDisco : IImagenesDeModelos
     {
         try
         {
-            if (File.Exists(ruta))
-            {
-                File.Delete(ruta);
-            }
+            // Delete ya tolera un archivo ausente; Exists podría ocultar un error de permisos.
+            File.Delete(ruta);
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
