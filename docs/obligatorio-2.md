@@ -385,19 +385,114 @@ la cuenta de las esperas:
 
 ## 4. Docker
 
-> **Pendiente:** esta sección la completa quien implementa los Dockerfile y la guía (fase 5).
-> Tiene que cubrir lo que pide la letra:
+### 4.1 Problema anterior y alternativas
 
-- `Servidor/Dockerfile` y `Cliente/Dockerfile` de una sola etapa (sin multi-stage builds), con la
-  raíz del repositorio como contexto de build, porque los dos dependen de `Common/`.
-- MySQL 8.4 en su propio contenedor, con `db/init.sql` montado en `/docker-entrypoint-initdb.d/` y
-  un volumen nombrado para los datos.
-- Acceso desde el host a las imágenes de los modelos y a los comprobantes, con bind mounts de
-  `/app/imagenes` y `/app/comprobantes` a carpetas del host. Hay que documentar cómo verlos.
-- `TZ=America/Montevideo` en los contenedores del cliente y del servidor: las fechas viajan en UTC y
-  cada uno las muestra en su hora local, que dentro de un contenedor es UTC salvo que se configure.
-- El cliente usa `SERVIDOR_HOST=<nombre del contenedor del servidor>` y se ejecuta con `-it`.
-- Guía paso a paso sin docker-compose, y opcionalmente con compose.
+La configuración por entorno y la persistencia MySQL ya estaban implementadas, pero cliente y
+servidor todavía dependían del SDK y de las rutas del host. Faltaban Dockerfiles propios y una
+forma de acceder desde Windows a imágenes y comprobantes generados en contenedores.
+
+Se consideraron publicación fuera de Docker y copia del resultado a un runtime, compilación en
+una etapa SDK, y multistage SDK/runtime. La primera exige un paso externo y coordinación adicional;
+la tercera está prohibida por OB2. Se eligió **una sola etapa SDK .NET 8** para construir cada
+aplicación dentro de Docker, siguiendo la estructura docente adaptada a nuestros proyectos.
+El beneficio es un recorrido comprensible y repetible sin .NET instalado en el host; el coste es
+conservar el SDK y fuentes de compilación en imágenes mayores que las de runtime.
+
+### 4.2 Construcción y configuración
+
+`Servidor/Dockerfile` y `Cliente/Dockerfile` tienen exactamente un `FROM`, basado en
+`mcr.microsoft.com/dotnet/sdk:8.0`. El contexto es la raíz del repositorio: cada uno copia su
+proyecto y `Common`, restaura primero los `.csproj` para aprovechar caché y publica Release en
+`/app`. El directorio de ejecución es `/app`; `ENTRYPOINT` en forma exec ejecuta `Servidor.dll`
+o `Cliente.dll`. `EXPOSE 8080` solo documenta el puerto del servidor.
+
+`.dockerignore` limita el contexto a los tres proyectos y excluye sus `bin/`, `obj/`, archivos
+privados y datos locales. No se envían Git, `.local-context/`, el grafo ni el material docente.
+`.env.example` contiene valores públicos de demostración; `.env` y `datos/` se ignoran en Git.
+No se incluyen contraseñas en las imágenes ni se modifica App.config o el protocolo.
+
+Las claves existentes siguen siendo la única configuración de aplicación. En contenedores se
+definen explícitamente escucha, puerto, conexión MySQL y rutas de datos; no hizo falta modificar
+C#. Las rutas relativas del host no son rutas del contenedor. La guía completa, con comandos
+PowerShell y alternativa Bash, está en `README.md`.
+
+### 4.3 Red, DNS y disponibilidad
+
+La alternativa manual crea una red bridge de usuario con alias `mysql` y `servidor`. Compose usa
+su red por defecto, con esos nombres de servicio. El cliente conecta a `servidor:8080` por el
+protocolo TCP propio; el servidor conecta a `mysql:3306` mediante MySqlConnector y el usuario
+de aplicación de `edison`. `localhost` en un contenedor designa ese mismo contenedor.
+
+Solo se publica el puerto del servidor al host (8080 por defecto, configurable en Compose con
+`EDISON_PUERTO_HOST`). MySQL no publica 3306 y el cliente no publica ningún puerto. Un cliente en
+host usa el puerto publicado; un cliente dentro de la red usa siempre el puerto interno.
+
+MySQL 8.4 permanece en un contenedor independiente. `db/init.sql`, sin cambios, se monta en solo
+lectura en `/docker-entrypoint-initdb.d/init.sql`. Se ejecuta una vez cuando el volumen está vacío;
+no actualiza esquemas de volúmenes anteriores. El healthcheck de Compose y la espera manual
+abren una conexión **TCP autenticada como la aplicación** y consultan las cuatro tablas.
+No se usa solo `mysqladmin ping`, que puede dar éxito incluso con autenticación rechazada.
+`depends_on: service_healthy` demora el arranque del servidor; no garantiza disponibilidad futura.
+Se conservan también sus 15 intentos de conexión, separados por 2 s.
+
+### 4.4 Persistencia y acceso desde host
+
+Un volumen nombrado conserva `/var/lib/mysql`; Docker administra los archivos internos de la BD.
+Para los archivos que el usuario debe consultar directamente se eligieron bind mounts:
+
+| Origen host por defecto | Destino | Variable de aplicación |
+|---|---|---|
+| `./datos/imagenes` | `/app/imagenes` | `DIRECTORIO_IMAGENES` |
+| `./datos/comprobantes` | `/app/comprobantes` | `DIRECTORIO_COMPROBANTES` |
+| `./datos/descargas` | `/app/descargas` | `DIRECTORIO_DESCARGAS` |
+
+El Explorador permite abrir las imágenes y `datos/comprobantes/<usuario>/<idReserva>.txt`.
+Las descargas también quedan disponibles; para subir una imagen desde el cliente contenedorizado,
+se coloca una copia de demostración en `datos/descargas` y se ingresa `/app/descargas/archivo.png`.
+La letra exige acceso a imágenes y comprobantes; montar descargas es una decisión adicional del
+equipo. `EDISON_DATOS` permite aislar demostraciones de Compose en otra carpeta exclusiva.
+
+Se omite `VOLUME` en los Dockerfiles porque no selecciona una carpeta del host y puede crear
+volúmenes anónimos. Los montajes explícitos hacen inequívoco dónde se escribe. Stop/start y
+eliminar/recrear contenedores conservan información al reutilizar volumen y montajes. No usar
+`down -v` para comprobar persistencia. El volumen y los archivos se deben conservar coherentemente;
+no son backups. La reconciliación borra imágenes sin referencia en la BD: las carpetas deben ser
+exclusivas de EDISON y nunca contener archivos personales o ajenos.
+
+### 4.5 Clientes, fechas y señales
+
+Sin Compose se usa `docker run --rm -it`. En Compose, `stdin_open` y `tty` permiten el menú y la
+entrada de teclado; `profiles: [cliente]` evita iniciarlo con `up -d`. Se abre una terminal por
+cliente ejecutando `docker compose run --rm cliente`, sin `container_name` ni puertos que impidan
+varias instancias. `run` crea una instancia nueva; no equivale a ejecutar una segunda aplicación
+en el contenedor servidor. El cliente puede reintentar si el servidor aún no escucha.
+
+Cliente y servidor reciben `TZ=America/Montevideo`. La imagen probada incluye los datos IANA de
+esa zona. Se mantiene UTC en SQL y en el protocolo, con conversión local al mostrar fechas y
+generar comprobantes. La verificación compara fechas de aplicación y SQL además de revisar `date`.
+
+Se preservan SIGTERM/SIGINT y la lógica de cierre de las fases anteriores. Exec ENTRYPOINT deja a
+.NET como proceso principal. Se usan **20 s de gracia** mediante `--stop-timeout 20` o
+`stop_grace_period: 20s`, con margen sobre los topes habituales de 5 + 5 + 3 s. Los reintentos de
+cierre incompleto y operaciones extraordinariamente lentas pueden exceder ese plazo. Los logs y
+exit code permiten distinguir un cierre normal; SIGKILL no ofrece las mismas garantías.
+
+### 4.6 Beneficio, límites y evidencia
+
+Se entregan ambos Dockerfiles y una guía completa sin Compose, como exige la página 3 de la
+letra. Compose es opcional para la cátedra y se agrega por decisión del equipo: concentra tres
+servicios, configuración, disponibilidad, persistencia e interactividad. No se agrega RabbitMQ,
+otra API ni otro motor. Se conserva una sola instancia del servidor porque el candado es local
+al proceso. Las descargas compartidas pueden sobrescribirse si tienen el mismo nombre. En Linux,
+los archivos pueden pertenecer a root por el usuario predeterminado del SDK. Las etiquetas de
+imágenes elegidas reciben actualizaciones.
+
+La integración Docker es una verificación acotada de esta fase, no la regresión exhaustiva
+de la fase 6. Los riesgos H-02/H-03
+(fallo o interrupción entre confirmación y comprobante, sin recuperación durable) y H-04
+(fallos al limpiar/restaurar imágenes) siguen pendientes de evaluación normativa/regresión.
+Docker no resuelve esas ventanas y no se cambió la semántica de reservas para ocultarlas.
+
 
 ## 5. Supuestos
 
@@ -424,8 +519,8 @@ la cuenta de las esperas:
 8. **Tope del cierre.** El cierre espera hasta 5 s al aceptador, 5 s a las conexiones de los clientes
    y 3 s a las reservas que se estaban confirmando. Normalmente todo termina en milisegundos, y los
    topes solo evitan que el cierre quede colgado. En el peor caso suman 13 s, más que los 10 s que
-   `docker stop` espera por defecto antes de forzar la terminación: si hiciera falta, se amplía con
-   `docker stop -t 15`.
+   `docker stop` espera por defecto antes de forzar la terminación. El despliegue de la sección 4
+   configura 20 s de gracia; se puede indicar también con `docker stop -t 20`.
 9. **Precio.** Como en la entrega 1, el precio de un modelo se redondea a un valor entero. El máximo
    es 9.999.999.999, el mayor entero que entra en la columna `DECIMAL(12,2)`.
 10. **Modificar un modelo.** El cliente muestra los valores vigentes. Dejar la descripción vacía
