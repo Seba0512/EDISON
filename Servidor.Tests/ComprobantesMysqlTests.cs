@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Security.Cryptography;
 using MySqlConnector;
 using Servidor;
@@ -27,6 +26,7 @@ internal static class ComprobantesMysqlTests
             case "--comprobantes-legacy": await SembrarAnterior(); break;
             case "--comprobantes-migracion": await VerificarMigracion(); break;
             case "--comprobantes-mysql": await CasosMysql(); break;
+            case "--comprobantes-precision": await PrepararUsuario(); await ProbarPrecision(); break;
             case "--comprobantes-interrupcion": await WorkerInterrumpible(); break;
             case "--comprobantes-sembrar": await SembrarDocker(); break;
             case "--comprobantes-verificar": await VerificarDocker(); break;
@@ -71,8 +71,24 @@ internal static class ComprobantesMysqlTests
         await using (ContextoMysql e = new("normal"))
         {
             await e.CrearModelo();
+            DatosDeComprobante? emitido = null;
+            e.Generador.Accion = async (datos, token) =>
+            {
+                emitido = datos;
+                await e.Disco.GenerarAsync(datos, token);
+            };
             Reserva r = await e.Aprobar();
+            Exigir(emitido == r.TomarDatosDeComprobante(), "La primera generación debe usar exactamente las fechas persistidas");
+            Exigir(r.FechaAprobacion == r.UltimaActualizacion && r.FechaAprobacion >= r.FechaCreacion,
+                "Con plazo cero, aprobación y actualización persistidas coinciden y no anteceden a la solicitud");
             VerificarTexto(r);
+            string original = File.ReadAllText(Ruta(Autor, r.Id));
+            string hashOriginal = Hash(Ruta(Autor, r.Id));
+            File.Delete(Ruta(Autor, r.Id));
+            await e.Servicio.RecuperarComprobantesAsync();
+            Exigir(File.ReadAllText(Ruta(Autor, r.Id)) == original && Hash(Ruta(Autor, r.Id)) == hashOriginal,
+                "El TXT original y el recuperado deben coincidir completos y por SHA-256");
+            Console.WriteLine($"PASS | original/recuperado MySQL: fecha UTC={r.FechaAprobacion:O}; SHA-256={hashOriginal}");
             Exigir(await e.Compras() == 1, "Debe existir una Compra con el estado confirmado");
             Console.WriteLine("PASS | C01 MySQL real: aprobación, snapshot UTC, Compra y TXT");
             await e.ModelosServicio.ModificarModeloAsync(new FichaDeModelo(new DatosDeModelo(e.Nombre, "precio posterior", 900, DateTime.Today.AddDays(10), ""), 2), e.Usuario);
@@ -88,6 +104,8 @@ internal static class ComprobantesMysqlTests
             Exigir(cancelada.Estado == EstadoDeReserva.Cancelada && cancelada.ModeloId is null
                 && cancelada.FechaAprobacion == r.FechaAprobacion && cancelada.PrecioAprobado == 100, "Cancelar y eliminar modelo no deben borrar aprobación");
             VerificarTexto(cancelada);
+            Exigir(File.ReadAllText(Ruta(Autor, r.Id)) == original && Hash(Ruta(Autor, r.Id)) == hashOriginal
+                && await e.Compras() == 1, "Cancelar conserva contenido y hash de la aprobación original, sin otra Compra");
             Console.WriteLine("PASS | C05/C07 MySQL real: cancelación, FK NULL y modelo eliminado preservan comprobante histórico");
             string ruta = Ruta(r.NombreSolicitante, r.Id);
             string hash = Hash(ruta);
@@ -116,12 +134,85 @@ internal static class ComprobantesMysqlTests
             VerificarTexto(r);
             Console.WriteLine("PASS | C02/C03 MySQL real: fallo posterior al commit y recuperación sin duplicar Compra");
         }
+        await ProbarPrecision();
         await ProbarRollback();
         await ProbarInterrupcion();
         await ProbarPendientes();
         await ProbarUltimaUnidad();
         await ProbarUsuarioHistorico();
         Console.WriteLine("PASS | comprobantes MySQL real y regresión focalizada completos");
+    }
+
+    private static async Task ProbarPrecision()
+    {
+        Directory.CreateDirectory(Environment.GetEnvironmentVariable("H04_DIRECTORIO")!);
+        await using (ContextoMysql e = new("precision_servicio"))
+        {
+            await e.CrearModelo();
+            DatosDeComprobante? emitido = null;
+            e.Generador.Accion = async (datos, token) =>
+            {
+                emitido = datos;
+                await e.Disco.GenerarAsync(datos, token);
+            };
+            Reserva r = await e.Aprobar();
+            Exigir(emitido == r.TomarDatosDeComprobante() && r.FechaAprobacion == r.UltimaActualizacion
+                && r.FechaAprobacion >= r.FechaCreacion, "El servicio usa la aprobación persistida sin invertir solicitud y confirmación");
+            string ruta = Ruta(Autor, r.Id);
+            string original = File.ReadAllText(ruta);
+            string hash = Hash(ruta);
+            VerificarTexto(r);
+            File.Delete(ruta);
+            await e.Servicio.RecuperarComprobantesAsync();
+            Exigir(File.ReadAllText(ruta) == original && Hash(ruta) == hash && await e.Compras() == 1,
+                "Servicio real: original y recuperado coinciden en contenido y SHA-256, sin otra Compra");
+            Console.WriteLine($"PASS | servicio MySQL original/recuperado: fecha UTC={r.FechaAprobacion:O}; SHA-256={hash}");
+        }
+        DateTime[] limites =
+        {
+            new(2026, 10, 23, 6, 1, 2, DateTimeKind.Utc),
+            new(2026, 10, 23, 6, 1, 59, DateTimeKind.Utc),
+            new(2026, 10, 23, 6, 59, 59, DateTimeKind.Utc),
+            new(2026, 10, 23, 23, 59, 59, DateTimeKind.Utc)
+        };
+        foreach (DateTime limite in limites)
+        foreach (int milisegundos in new[] { 100, 499, 500, 501, 900, 999 })
+        {
+            await using ContextoMysql e = new("precision", plazo: TimeSpan.FromHours(1));
+            await e.CrearModelo();
+            // Filas nuevas y aisladas: inyecta la fracción al guardar, sin cambiar el reloj del dominio.
+            DateTime fecha = limite.AddMilliseconds(milisegundos);
+            Reserva pendiente = Reserva.Restaurar(Guid.NewGuid(), Autor, null, e.Nombre,
+                EstadoDeReserva.Pendiente, limite.AddSeconds(-2), limite.AddSeconds(-2));
+            await e.Reservas.AgregarAsync(pendiente, Actividad.ReservaCreada(e.Nombre));
+            pendiente.Confirmar(100);
+            Reserva aprobacion = Reserva.Restaurar(pendiente.Id, Autor, null, e.Nombre,
+                pendiente.Estado, pendiente.FechaCreacion, fecha, pendiente.PrecioAprobado, fecha);
+            await e.Reservas.ActualizarEstadoAsync(aprobacion, Actividad.Compra(e.Nombre));
+            Reserva persistida = (await e.Reservas.BuscarAsync(aprobacion.Id))!;
+            DateTime esperada = milisegundos >= 500 ? limite.AddSeconds(1) : limite;
+            await using (MySqlConnection conexion = await Conexiones.AbrirAsync())
+            await using (MySqlCommand comando = new("SELECT fecha_aprobacion FROM reservas WHERE id=@id", conexion))
+            {
+                comando.Parameters.AddWithValue("@id", aprobacion.Id.ToString());
+                DateTime sql = (DateTime)(await comando.ExecuteScalarAsync())!;
+                Exigir(sql == esperada && persistida.FechaAprobacion == sql
+                    && persistida.FechaAprobacion?.Kind == DateTimeKind.Utc
+                    && persistida.UltimaActualizacion == sql, "SQL y snapshot deben usar el mismo segundo de aprobación en UTC");
+            }
+            // El primer TXT usa la lectura posterior al commit, igual que el servicio.
+            await e.Disco.GenerarAsync(persistida.TomarDatosDeComprobante()!);
+            VerificarTexto(persistida);
+            string ruta = Ruta(Autor, persistida.Id);
+            string original = File.ReadAllText(ruta);
+            string hash = Hash(ruta);
+            File.Delete(ruta);
+            await e.Servicio.RecuperarComprobantesAsync();
+            VerificarTexto(persistida);
+            Exigir(File.ReadAllText(ruta) == original && Hash(ruta) == hash && await e.Compras() == 1,
+                "Las fracciones y los límites deben recuperar el contenido completo y SHA-256 originales sin otra Compra");
+            Console.WriteLine($"PASS | precisión MySQL {fecha:O} -> {persistida.FechaAprobacion:O}; original/recuperado SHA-256={hash}");
+        }
     }
 
     private static async Task ProbarRollback()
@@ -315,9 +406,7 @@ internal static class ComprobantesMysqlTests
         string texto=File.ReadAllText(Ruta(r.NombreSolicitante,r.Id));
         Exigir(r.PrecioAprobado==100 && r.FechaAprobacion?.Kind==DateTimeKind.Utc
             && texto.Contains("Precio: 100.00") && texto.Contains(r.Id.ToString()) && texto.Contains(r.NombreModelo),"El archivo debe corresponder a la aprobación persistida");
-        DateTime aprobacion=r.FechaAprobacion!.Value;
-        string fechaLocal=aprobacion.ToLocalTime().ToString("dd-MM-yyyy HH:mm:ss",CultureInfo.InvariantCulture);
-        Exigir(texto.Contains(fechaLocal),"Debe conservarse la fecha de aprobación, no la de cancelación");
+        ComprobantesTests.VerificarFechaDeConfirmacion(texto, r.FechaAprobacion!.Value);
     }
     private static void Exigir(bool cumple,string mensaje)=>Pruebas.Exigir(cumple,mensaje);
     private static async Task Sql(string sql,params (string Nombre,object Valor)[] parametros)

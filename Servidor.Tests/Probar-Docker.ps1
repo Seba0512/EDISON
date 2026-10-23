@@ -141,6 +141,10 @@ try {
         DockerExigir -Argumentos @('run', '--rm', '--label', "auditoria=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
             '-e', 'H04_AISLADO=SI', '-e', 'H04_DIRECTORIO=/permisos', '--mount', "type=bind,source=$publicado,target=/pruebas,readonly",
             '--mount', "type=bind,source=$permisos,target=/permisos,readonly", $imagen, '/pruebas/Servidor.Tests.dll', '--comprobantes-permisos')
+        DockerExigir -Argumentos @('run', '--rm', '--label', "auditoria=$prefijo", '--network', $prefijo, '--entrypoint', 'dotnet',
+            '-e', 'H04_AISLADO=SI', '-e', 'H04_DIRECTORIO=/precision/imagenes',
+            '-e', 'H04_MYSQL=Server=mysql;Database=edison;User=root;Password=h04_solo_pruebas',
+            '--mount', "type=bind,source=$publicado,target=/pruebas,readonly", $imagen, '/pruebas/Servidor.Tests.dll', '--comprobantes-precision')
         DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-sembrar')
     }
     DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--sembrar-docker')

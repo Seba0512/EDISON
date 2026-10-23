@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
 using Common;
 using Servidor;
 using Servidor.Dominio.Entidades;
@@ -11,6 +13,8 @@ internal static class ComprobantesTests
     public static IEnumerable<Prueba> Casos()
     {
         yield return new("C01 aprobación, Compra y TXT", Aprobacion);
+        yield return new("comprobante inicial usa snapshot persistido y coincide al recuperar", SnapshotPersistido);
+        yield return new("fecha de solicitud no sustituye fecha de confirmación en la prueba", EtiquetaDeConfirmacion);
         yield return new("C02/C03 escritura fallida y recuperación al restablecer carpeta", DiscoRestablecido);
         yield return new("C05 aprobación cancelada conserva fecha y precio", Cancelada);
         yield return new("C06 precio posterior no cambia comprobante", PrecioPosterior);
@@ -35,6 +39,50 @@ internal static class ComprobantesTests
         Reserva r = await e.Aprobar();
         Exigir(r.Estado == EstadoDeReserva.Confirmada && e.Reservas.Compras == 1, "Debe confirmar y registrar una Compra");
         ComprobarTexto(e, r, 100);
+    }
+
+    private static async Task SnapshotPersistido()
+    {
+        await using EscenarioDeComprobantes e = new();
+        e.Reservas.RedondearFechas = true;
+        DatosDeComprobante? emitido = null;
+        e.Generador.Accion = async (datos, token) =>
+        {
+            emitido = datos;
+            await e.Disco.GenerarAsync(datos, token);
+        };
+        Reserva r = await e.Aprobar();
+        Exigir(emitido == r.TomarDatosDeComprobante(), "El TXT inicial debe recibir exactamente el snapshot persistido");
+        string texto = File.ReadAllText(e.Ruta(r));
+        byte[] hash = SHA256.HashData(File.ReadAllBytes(e.Ruta(r)));
+        File.Delete(e.Ruta(r));
+        await e.Servicio.RecuperarComprobantesAsync();
+        Exigir(texto == File.ReadAllText(e.Ruta(r)) && hash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(e.Ruta(r))))
+            && e.Reservas.Compras == 1, "Original y recuperado deben tener igual contenido y SHA-256, sin otra Compra");
+        ComprobarTexto(e, r, 100);
+    }
+
+    private static Task EtiquetaDeConfirmacion()
+    {
+        DateTime fecha = new(2026, 10, 23, 6, 1, 2, DateTimeKind.Utc);
+        string solicitud = fecha.ToLocalTime().ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+        string confirmacion = fecha.AddSeconds(1).ToLocalTime().ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+        string texto = $"Fecha de solicitud: {solicitud} (UTC-03:00, prueba)\nFecha de confirmación: {confirmacion} (UTC-03:00, prueba)\n";
+        bool fallo = false;
+        try { VerificarFechaDeConfirmacion(texto, fecha); }
+        catch (Exception) { fallo = true; }
+        Exigir(fallo, "Una fecha que solo coincide con la solicitud debe fallar");
+        VerificarFechaDeConfirmacion(texto, fecha.AddSeconds(1));
+        return Task.CompletedTask;
+    }
+
+    internal static void VerificarFechaDeConfirmacion(string texto, DateTime fechaUtc)
+    {
+        const string etiqueta = "Fecha de confirmación: ";
+        string linea = texto.Split('\n').Single(linea => linea.StartsWith(etiqueta, StringComparison.Ordinal));
+        string fecha = linea[etiqueta.Length..].Split(" (UTC", StringSplitOptions.None)[0];
+        string esperada = fechaUtc.ToLocalTime().ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+        Exigir(fecha == esperada, $"Fecha de confirmación esperada: {esperada}; obtenida: {fecha}");
     }
 
     private static async Task DiscoRestablecido()
@@ -238,8 +286,9 @@ internal static class ComprobantesTests
     private static void ComprobarTexto(EscenarioDeComprobantes e, Reserva r, decimal precio)
     {
         string texto = File.ReadAllText(e.Ruta(r));
-        Exigir(texto.Contains(r.Id.ToString()) && texto.Contains($"Precio: {precio:0.00}".Replace(',', '.'))
-            && texto.Contains(r.FechaAprobacion!.Value.ToLocalTime().ToString("dd-MM-yyyy HH:mm:ss")), "El TXT debe usar id, precio y fecha históricos");
+        Exigir(texto.Contains(r.Id.ToString()) && texto.Contains($"Precio: {precio:0.00}".Replace(',', '.')),
+            "El TXT debe usar id y precio históricos");
+        VerificarFechaDeConfirmacion(texto, r.FechaAprobacion!.Value);
     }
     private static void Exigir(bool cumple, string texto) => Pruebas.Exigir(cumple, texto);
 }
@@ -299,8 +348,16 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     public int Compras { get; private set; }
     public int Actualizaciones { get; private set; }
     public bool FallarCancelacion { get; set; }
-    private static Reserva Copiar(Reserva r) => Reserva.Restaurar(r.Id, r.NombreSolicitante, r.ModeloId, r.NombreModelo, r.Estado,
-        r.FechaCreacion, r.UltimaActualizacion, r.PrecioAprobado, r.FechaAprobacion);
+    public bool RedondearFechas { get; set; }
+    private DateTime PersistirFecha(DateTime fecha)
+    {
+        if (!RedondearFechas) return fecha;
+        long segundos = (fecha.Ticks + TimeSpan.TicksPerSecond / 2) / TimeSpan.TicksPerSecond;
+        return new DateTime(segundos * TimeSpan.TicksPerSecond, DateTimeKind.Utc);
+    }
+    private Reserva Copiar(Reserva r) => Reserva.Restaurar(r.Id, r.NombreSolicitante, r.ModeloId, r.NombreModelo, r.Estado,
+        PersistirFecha(r.FechaCreacion), PersistirFecha(r.UltimaActualizacion), r.PrecioAprobado,
+        r.FechaAprobacion is DateTime fecha ? PersistirFecha(fecha) : null);
     public Task AgregarAsync(Reserva r, Actividad actividad) { lock (_sincronizacion) _reservas.Add(r.Id, Copiar(r)); return Task.CompletedTask; }
     public Task<Reserva?> BuscarAsync(Guid id) { lock (_sincronizacion) return Task.FromResult(_reservas.TryGetValue(id, out Reserva? r) ? Copiar(r) : null); }
     public Task ActualizarEstadoAsync(Reserva r, Actividad? actividad)
