@@ -9,12 +9,14 @@ using Servidor.Dominio.Excepciones;
 using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
 
-Console.WriteLine($"H-04 | {RuntimeInformation.OSDescription} | .NET {Environment.Version}");
+Console.WriteLine($"Validación de archivos y reservas | {RuntimeInformation.OSDescription} | .NET {Environment.Version}");
+if (args.Length > 0 && args[0].StartsWith("--comprobantes-", StringComparison.Ordinal))
+    return await ComprobantesMysqlTests.Ejecutar(args);
 if (args.Length > 0) return await IntegracionMysql.Ejecutar(args);
 int fallidas = 0;
 int aprobadas = 0;
 int omitidas = 0;
-foreach (var prueba in Pruebas.Casos())
+foreach (var prueba in Pruebas.Casos().Concat(ComprobantesTests.Casos()))
 {
     if (prueba.SoloWindows && !OperatingSystem.IsWindows())
     {

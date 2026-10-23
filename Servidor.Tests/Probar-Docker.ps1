@@ -1,13 +1,15 @@
-param()
+param([switch]$Comprobantes)
 $ErrorActionPreference = 'Stop'
 $raiz = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$prefijo = 'edison-h04-' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
+$nombrePrueba = if ($Comprobantes) { 'edison-comprobantes-' } else { 'edison-h04-' }
+$prefijo = $nombrePrueba + [Guid]::NewGuid().ToString('N').Substring(0, 12)
 $mysql = $prefijo + '-mysql'
 $servidor = $prefijo + '-servidor'
 $imagen = $prefijo + ':prueba'
 $datos = Join-Path $raiz ('datos\' + $prefijo)
 $imagenes = Join-Path $datos 'imagenes'
-$comprobantes = Join-Path $datos 'comprobantes'
+$directorioComprobantes = Join-Path $datos 'comprobantes'
+$initDePrueba = Join-Path $raiz 'db\init.sql'
 $publicado = Join-Path $datos 'publicado'
 $permisos = Join-Path $datos 'permisos'
 $trabajo = Join-Path $datos 'trabajo'
@@ -30,11 +32,19 @@ function DotnetExigir([string[]]$Argumentos) {
     & dotnet @Argumentos 2>&1 | Tee-Object -FilePath $salidaLog -Append
     if ($LASTEXITCODE -ne 0) { throw ('dotnet falló: ' + $Argumentos[0]) }
 }
+function MigrarMysql {
+    foreach ($intento in 1..2) {
+        Get-Content -LiteralPath (Join-Path $raiz 'db\migrations\001_datos_de_aprobacion.sql') -Raw |
+            & docker exec -i -e MYSQL_PWD=h04_solo_pruebas $mysql mysql -u root 2>&1 |
+            Tee-Object -FilePath $salidaLog -Append
+        if ($LASTEXITCODE -ne 0) { throw "Falló la migración aislada en el intento $intento" }
+    }
+}
 function CrearMysql {
     $null = DockerExigir -Argumentos @('run', '-d', '--name', $mysql, '--label', "auditoria=$prefijo", '--network', $prefijo,
         '--network-alias', 'mysql', '-p', '127.0.0.1::3306', '-e', 'MYSQL_ROOT_PASSWORD=h04_solo_pruebas', '-e', 'MYSQL_DATABASE=edison',
         '--mount', "type=volume,source=$mysql,target=/var/lib/mysql", '--mount',
-        ('type=bind,source=' + (Join-Path $raiz 'db\init.sql') + ',target=/docker-entrypoint-initdb.d/init.sql,readonly'), 'mysql:8.4')
+        ('type=bind,source=' + $initDePrueba + ',target=/docker-entrypoint-initdb.d/init.sql,readonly'), 'mysql:8.4')
     $script:mysqlCreado = $true
     $reloj = [Diagnostics.Stopwatch]::StartNew()
     $listo = $false
@@ -51,7 +61,7 @@ function CrearServidor {
     $null = DockerExigir -Argumentos @('run', '-d', '--name', $servidor, '--label', "auditoria=$prefijo", '--network', $prefijo,
         '-p', '127.0.0.1::8080', '-e', 'MYSQL_CADENA_CONEXION=Server=mysql;Database=edison;User=root;Password=h04_solo_pruebas',
         '-e', 'PLAZO_RESERVA_SEGUNDOS=86400', '--mount', "type=bind,source=$imagenes,target=/app/imagenes",
-        '--mount', "type=bind,source=$comprobantes,target=/app/comprobantes", $imagen)
+        '--mount', "type=bind,source=$directorioComprobantes,target=/app/comprobantes", $imagen)
     $script:servidorCreado = $true
 }
 function VerificarServidor {
@@ -63,9 +73,14 @@ function VerificarServidor {
         $listo = ($log -join "`n").Contains('Servidor escuchando')
         if (-not $listo) { Start-Sleep -Milliseconds 250 }
     }
-    if (-not $listo) { throw 'Servidor de prueba no arrancó' }
+    if (-not $listo) {
+        DockerExigir -Argumentos @('inspect', '--format', '{{json .State}}', $servidor)
+        DockerExigir -Argumentos @('logs', '--timestamps', $servidor)
+        throw 'Servidor de prueba no arrancó'
+    }
     $puerto = ((DockerExigir -Argumentos @('port', $servidor, '8080')) -split ':')[-1].Trim()
     DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--verificar-docker', $puerto)
+    if ($Comprobantes) { DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-verificar') }
 }
 function QuitarPropio([string]$Nombre) {
     $etiqueta = DockerExigir -Argumentos @('inspect', '--format', '{{index .Config.Labels "auditoria"}}', $Nombre)
@@ -78,7 +93,7 @@ try {
     if (Test-Path -LiteralPath $datos) { throw 'El directorio de pruebas ya existe' }
     if (@(docker ps -a --format '{{.Names}}') -contains $mysql -or @(docker ps -a --format '{{.Names}}') -contains $servidor) { throw 'Nombre de contenedor ya existente' }
     if (@(docker volume ls --format '{{.Name}}') -contains $mysql -or @(docker network ls --format '{{.Name}}') -contains $prefijo) { throw 'Nombre de volumen o red ya existente' }
-    $null = New-Item -ItemType Directory -Path $imagenes, $comprobantes, $permisos, $trabajo
+    $null = New-Item -ItemType Directory -Path $imagenes, $directorioComprobantes, $permisos, $trabajo
     Start-Transcript -LiteralPath (Join-Path $datos 'ejecucion.log') | Out-Null
     Write-Output "Entorno aislado: $prefijo"
     DotnetExigir -Argumentos @('build', '-c', 'Release')
@@ -88,9 +103,22 @@ try {
     $redCreada = $true
     $null = DockerExigir -Argumentos @('volume', 'create', '--label', "auditoria=$prefijo", $mysql)
     $volumenCreado = $true
+    if ($Comprobantes) {
+        # Esquema anterior con datos persistidos: init.sql no se ejecuta otra vez al recrear el volumen.
+        $initDePrueba = Join-Path $datos 'init-anterior.sql'
+        $esquema = Get-Content -LiteralPath (Join-Path $raiz 'db\init.sql') -Raw
+        $esquema = [regex]::Replace($esquema, '(?m)^\s*(precio_aprobado|fecha_aprobacion)\b[^\r\n]*\r?\n', '')
+        [IO.File]::WriteAllText($initDePrueba, $esquema, [Text.UTF8Encoding]::new($false))
+    }
     CrearMysql
     $env:H04_AISLADO = 'SI'
     $env:H04_DIRECTORIO = $imagenes
+    if ($Comprobantes) {
+        DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-legacy')
+        MigrarMysql
+        DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-migracion')
+        DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-mysql')
+    }
     DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--mysql')
     DockerExigir -Argumentos @('build', '-f', 'Servidor/Dockerfile', '-t', $imagen, '.')
     $imagenCreada = $true
@@ -109,6 +137,12 @@ try {
         '-e', 'H04_AISLADO=SI', '-e', 'H04_DIRECTORIO=/permisos', '--mount', "type=bind,source=$publicado,target=/pruebas,readonly",
         '--mount', "type=bind,source=$permisos,target=/permisos,readonly", $imagen, '/pruebas/Servidor.Tests.dll', '--permisos')
 
+    if ($Comprobantes) {
+        DockerExigir -Argumentos @('run', '--rm', '--label', "auditoria=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
+            '-e', 'H04_AISLADO=SI', '-e', 'H04_DIRECTORIO=/permisos', '--mount', "type=bind,source=$publicado,target=/pruebas,readonly",
+            '--mount', "type=bind,source=$permisos,target=/permisos,readonly", $imagen, '/pruebas/Servidor.Tests.dll', '--comprobantes-permisos')
+        DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-sembrar')
+    }
     DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--sembrar-docker')
     CrearServidor
     VerificarServidor
@@ -117,6 +151,7 @@ try {
     $null = DockerExigir -Argumentos @('stop', '-t', '20', $servidor)
     QuitarPropio -Nombre $servidor
     $servidorCreado = $false
+    if ($Comprobantes) { DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-quitar') }
     $null = DockerExigir -Argumentos @('stop', '-t', '30', $mysql)
     QuitarPropio -Nombre $mysql
     $mysqlCreado = $false
