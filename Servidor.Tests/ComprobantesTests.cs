@@ -31,6 +31,8 @@ internal static class ComprobantesTests
         yield return new("regresión última unidad confirma una y rechaza otra", UltimaUnidad);
         yield return new("regresión cancelar Pendiente no genera Compra ni comprobante", CancelarPendiente);
         yield return new("regresión cancelación SQL fallida mantiene resolutor activo", CancelacionFallida);
+        yield return new("regresión cancelación al terminar alta corta la espera registrada", CancelacionAlTerminarAlta);
+        yield return new("regresión cancelar durante fallo impide reabrir espera de reintento", CancelacionDuranteFallo);
     }
 
     private static async Task Aprobacion()
@@ -283,6 +285,95 @@ internal static class ComprobantesTests
         ComprobarTexto(e, r, 100);
     }
 
+    private static async Task CancelacionAlTerminarAlta()
+    {
+        await using EscenarioDeComprobantes e = new(plazo: TimeSpan.FromHours(1));
+        TaskCompletionSource continuar = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        e.Reservas.EsperarFinDeAlta = continuar.Task;
+        Task<Guid> solicitud = e.Servicio.SolicitarReservaAsync("Modelo recibo", e.Usuario);
+        Guid id = e.Reservas.UltimaAgregada!.Value;
+        Task cancelacion;
+        SynchronizationContext? anterior = SynchronizationContext.Current;
+        try
+        {
+            // Fuerza al cancelador a aprovechar el candado apenas la solicitud lo cede.
+            SynchronizationContext.SetSynchronizationContext(new ContextoDeCancelacion());
+            cancelacion = e.Servicio.CancelarReservaAsync(id, e.Usuario);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(anterior);
+        }
+
+        Exigir(!solicitud.IsCompleted && !cancelacion.IsCompleted, "Ambas operaciones deben esperar las barreras previstas");
+        continuar.SetResult();
+        await Task.WhenAll(solicitud, cancelacion);
+        ResolutorDeReservas resolutor = ResolutorDe(e.Servicio);
+        await resolutor.EsperarResolucionesEnCursoAsync().WaitAsync(TimeSpan.FromSeconds(1));
+        Reserva reserva = (await e.Reservas.BuscarAsync(id))!;
+        Exigir(reserva.Estado == EstadoDeReserva.Cancelada && e.Reservas.Compras == 0,
+            "Cancelar debe terminar la espera de una hora y conservar Cancelada sin Compra");
+    }
+
+    // Planificador de prueba para una intercalación concreta, sin sleeps ni cambios al servicio.
+    private sealed class ContextoDeCancelacion : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback accion, object? estado) => accion(estado);
+    }
+
+    private static async Task CancelacionDuranteFallo()
+    {
+        await using EscenarioDeComprobantes e = new(plazo: TimeSpan.FromMilliseconds(20));
+        e.Reservas.FallarPrimeraBusqueda = true;
+        TextWriter anterior = Console.Error;
+        using ErrorConBarrera error = new(anterior);
+        Console.SetError(error);
+        try
+        {
+            Guid id = await e.Servicio.SolicitarReservaAsync("Modelo recibo", e.Usuario);
+            await error.FallaRegistrada.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await e.Servicio.CancelarReservaAsync(id, e.Usuario);
+            Task intentoActual = ResolutorDe(e.Servicio).EsperarResolucionesEnCursoAsync();
+            error.PermitirRegistro.Set();
+            await intentoActual.WaitAsync(TimeSpan.FromSeconds(1));
+            await ResolutorDe(e.Servicio).EsperarResolucionesEnCursoAsync().WaitAsync(TimeSpan.FromSeconds(1));
+            Reserva reserva = (await e.Reservas.BuscarAsync(id))!;
+            Exigir(reserva.Estado == EstadoDeReserva.Cancelada && e.Reservas.Compras == 0,
+                "La cancelación debe terminar la cadena de reintentos sin Compra ni nueva espera");
+        }
+        finally
+        {
+            error.PermitirRegistro.Set();
+            Console.SetError(anterior);
+        }
+    }
+
+    private static ResolutorDeReservas ResolutorDe(ServicioDeReservas servicio) =>
+        (ResolutorDeReservas)typeof(ServicioDeReservas)
+            .GetField("_resolutor", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(servicio)!;
+
+    private sealed class ErrorConBarrera(TextWriter salida) : TextWriter
+    {
+        public override System.Text.Encoding Encoding => salida.Encoding;
+        public TaskCompletionSource FallaRegistrada { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ManualResetEventSlim PermitirRegistro { get; } = new(false);
+        public override void WriteLine(string? texto)
+        {
+            if (texto?.StartsWith("No se pudo resolver la reserva ", StringComparison.Ordinal) == true)
+            {
+                FallaRegistrada.TrySetResult();
+                if (!PermitirRegistro.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Barrera de error no liberada");
+            }
+            salida.WriteLine(texto);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) PermitirRegistro.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
     private static void ComprobarTexto(EscenarioDeComprobantes e, Reserva r, decimal precio)
     {
         string texto = File.ReadAllText(e.Ruta(r));
@@ -349,6 +440,10 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     public int Actualizaciones { get; private set; }
     public bool FallarCancelacion { get; set; }
     public bool RedondearFechas { get; set; }
+    public bool FallarPrimeraBusqueda { get; set; }
+    private int _busquedas;
+    public Task? EsperarFinDeAlta { get; set; }
+    public Guid? UltimaAgregada { get; private set; }
     private DateTime PersistirFecha(DateTime fecha)
     {
         if (!RedondearFechas) return fecha;
@@ -358,8 +453,16 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     private Reserva Copiar(Reserva r) => Reserva.Restaurar(r.Id, r.NombreSolicitante, r.ModeloId, r.NombreModelo, r.Estado,
         PersistirFecha(r.FechaCreacion), PersistirFecha(r.UltimaActualizacion), r.PrecioAprobado,
         r.FechaAprobacion is DateTime fecha ? PersistirFecha(fecha) : null);
-    public Task AgregarAsync(Reserva r, Actividad actividad) { lock (_sincronizacion) _reservas.Add(r.Id, Copiar(r)); return Task.CompletedTask; }
-    public Task<Reserva?> BuscarAsync(Guid id) { lock (_sincronizacion) return Task.FromResult(_reservas.TryGetValue(id, out Reserva? r) ? Copiar(r) : null); }
+    public Task AgregarAsync(Reserva r, Actividad actividad)
+    {
+        lock (_sincronizacion) { _reservas.Add(r.Id, Copiar(r)); UltimaAgregada = r.Id; }
+        return EsperarFinDeAlta ?? Task.CompletedTask;
+    }
+    public Task<Reserva?> BuscarAsync(Guid id)
+    {
+        if (FallarPrimeraBusqueda && Interlocked.Increment(ref _busquedas) == 1) throw new FallaSql();
+        lock (_sincronizacion) return Task.FromResult(_reservas.TryGetValue(id, out Reserva? r) ? Copiar(r) : null);
+    }
     public Task ActualizarEstadoAsync(Reserva r, Actividad? actividad)
     {
         lock (_sincronizacion)

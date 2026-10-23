@@ -120,14 +120,15 @@ public class ServicioDeReservas
             VehiculoModelo modelo = await _modelos.ObtenerAsync(nombreModelo);
             reserva = new Reserva(solicitante, modelo);
             await _reservas.AgregarAsync(reserva, Actividad.ReservaCreada(modelo.Nombre));
+            // Se registra antes de liberar el candado: una cancelación posterior encuentra su CTS.
+            // La espera es un Task.Delay cancelable y no ocupa ningún hilo mientras dura.
+            _resolutor.Programar(reserva.Id, _plazoDeResolucion);
         }
         finally
         {
             _candado.Liberar();
         }
 
-        // La espera es un Task.Delay cancelable y no ocupa ningún hilo mientras dura.
-        _resolutor.Programar(reserva.Id, _plazoDeResolucion);
         return reserva.Id;
     }
 

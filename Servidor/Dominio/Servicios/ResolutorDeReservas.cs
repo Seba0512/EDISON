@@ -26,7 +26,12 @@ public sealed class ResolutorDeReservas
     // (por ejemplo tras un reinicio del servidor).
     public void Programar(Guid idReserva, TimeSpan demora)
     {
-        Programar(idReserva, demora, intento: 1);
+        CancellationTokenSource cancelacion = CancellationTokenSource.CreateLinkedTokenSource(_apagado);
+        // Se captura antes de publicarlo: Cancelar puede disponer el CTS cuando ya está registrado.
+        CancellationToken token = cancelacion.Token;
+        _pendientes[idReserva] = cancelacion;
+        // Una misma espera y CTS abarcan todos los reintentos, sin ventanas de registro entre ellos.
+        Seguir(ResolverTrasDemoraAsync(new EsperaDeReserva(idReserva, cancelacion), demora, token));
     }
 
     // Al apagar, las esperas se cortan solas con el token de apagado. Las que ya estaban resolviendo
@@ -55,21 +60,33 @@ public sealed class ResolutorDeReservas
             terminada => _enCurso.TryRemove(terminada, out _), TaskScheduler.Default);
     }
 
-    private void Programar(Guid idReserva, TimeSpan demora, int intento)
+    private async Task ResolverTrasDemoraAsync(
+        EsperaDeReserva espera, TimeSpan demora, CancellationToken token)
     {
-        CancellationTokenSource cancelacion = CancellationTokenSource.CreateLinkedTokenSource(_apagado);
-        _pendientes[idReserva] = cancelacion;
-        // ResolverTrasDemoraAsync registra sus propios errores: el Task solo se sigue para el cierre.
-        Seguir(ResolverTrasDemoraAsync(new EsperaDeReserva(idReserva, intento, cancelacion), demora));
-    }
-
-    private async Task ResolverTrasDemoraAsync(EsperaDeReserva espera, TimeSpan demora)
-    {
-        bool reintentar = false;
         try
         {
-            await Task.Delay(demora, espera.Cancelacion.Token);
-            await _resolver(espera.IdReserva);
+            for (int intento = 1; intento <= IntentosDeResolucion; intento++)
+            {
+                try
+                {
+                    await Task.Delay(demora, token);
+                    await _resolver(espera.IdReserva);
+                    return;
+                }
+                catch (Exception excepcion) when (excepcion is not OperationCanceledException)
+                {
+                    // El CTS sigue registrado durante el fallo y la pausa, así Cancelar corta toda
+                    // la cadena aunque llegue mientras se informa el error del intento anterior.
+                    bool reintentar = intento < IntentosDeResolucion && !token.IsCancellationRequested;
+                    InformarFalla(espera.IdReserva, intento, excepcion, reintentar);
+                    if (!reintentar)
+                    {
+                        return;
+                    }
+
+                    demora = PausaEntreIntentos;
+                }
+            }
         }
         catch (OperationCanceledException) when (_apagado.IsCancellationRequested)
         {
@@ -83,12 +100,6 @@ public sealed class ResolutorDeReservas
             // ServicioDeReservas.
             Console.WriteLine($"La espera de la reserva {espera.IdReserva} fue cancelada.");
         }
-        catch (Exception excepcion)
-        {
-            // Sin este catch la excepción se perdería en silencio y la reserva quedaría pendiente.
-            reintentar = espera.Intento < IntentosDeResolucion && !_apagado.IsCancellationRequested;
-            InformarFalla(espera, excepcion, reintentar);
-        }
         finally
         {
             // Por cualquier camino el CTS sale del diccionario, para que las reservas resueltas
@@ -99,26 +110,18 @@ public sealed class ResolutorDeReservas
                 espera.Cancelacion.Dispose();
             }
         }
-
-        // Una falla pasajera (por ejemplo, MySQL caído justo al vencer el plazo) no deja la reserva
-        // pendiente hasta el próximo arranque. Si el usuario la cancela mientras tanto, la
-        // resolución la encuentra Cancelada en la base y no hace nada.
-        if (reintentar)
-        {
-            Programar(espera.IdReserva, PausaEntreIntentos, espera.Intento + 1);
-        }
     }
 
-    private static void InformarFalla(EsperaDeReserva espera, Exception excepcion, bool reintentar)
+    private static void InformarFalla(Guid idReserva, int intento, Exception excepcion, bool reintentar)
     {
         string desenlace = reintentar
             ? $"se reintenta en {PausaEntreIntentos.TotalSeconds:0} s"
             : "queda pendiente hasta el próximo arranque del servidor";
         Console.Error.WriteLine(
-            $"No se pudo resolver la reserva {espera.IdReserva} " +
-            $"(intento {espera.Intento} de {IntentosDeResolucion}), {desenlace}: {excepcion.Message}");
+            $"No se pudo resolver la reserva {idReserva} " +
+            $"(intento {intento} de {IntentosDeResolucion}), {desenlace}: {excepcion.Message}");
     }
 
     private readonly record struct EsperaDeReserva(
-        Guid IdReserva, int Intento, CancellationTokenSource Cancelacion);
+        Guid IdReserva, CancellationTokenSource Cancelacion);
 }
