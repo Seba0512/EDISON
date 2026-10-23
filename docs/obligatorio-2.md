@@ -477,6 +477,11 @@ transacción. El usuario, el nombre histórico del modelo y la fecha de solicitu
 la reserva. `DatosDeComprobante` reúne esos datos en una lectura inmutable, independiente del
 estado actual del modelo y de la reserva. No se necesita una tabla adicional ni un ORM.
 
+Después del commit se relee la reserva para generar el primer TXT con la misma precisión en
+segundos de `DATETIME` que utiliza la recuperación. La rehidratación conserva UTC y no altera las
+fechas de las transiciones. Así, ambos documentos coinciden en el mismo entorno y zona horaria.
+Los TXT anteriores que difieran de los datos persistidos se conservan para revisión, sin sobrescribirlos.
+
 Una cancelación posterior actualiza estado y `UltimaActualizacion`, pero conserva el precio y la
 fecha de aprobación. El UPDATE mantiene los primeros valores no nulos. Modificar el precio del
 modelo no altera el precio aprobado; eliminar el modelo deja su FK en NULL y conserva su nombre.
