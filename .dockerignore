@@ -1,0 +1,32 @@
+# Solo los tres proyectos forman parte del contexto. La raíz sigue siendo el contexto de build.
+**
+!Common/
+!Common/**
+!Servidor/
+!Servidor/**
+!Cliente/
+!Cliente/**
+
+# Exclusiones también dentro de los proyectos permitidos.
+**/.git
+**/.idea
+**/.vs
+**/.local-context
+**/graphify-out
+**/bin
+**/obj
+**/TestResults
+**/datos
+**/imagenes
+**/comprobantes
+**/descargas
+**/.env
+**/.env.*
+**/*.user
+**/*.suo
+**/*.tmp
+**/*.log
+**/*.pfx
+**/*.pem
+**/*.key
+**/appsettings.local.json

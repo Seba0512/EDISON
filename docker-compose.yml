@@ -1,0 +1,70 @@
+name: edison
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Copiar .env.example a .env y definir MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: edison
+      MYSQL_USER: edison
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Copiar .env.example a .env y definir MYSQL_PASSWORD}
+    volumes:
+      - mysql-datos:/var/lib/mysql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # TCP + credenciales de la aplicación + las cuatro tablas, incluso si están vacías.
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP -h 127.0.0.1
+          -u "$${MYSQL_USER}" --database="$${MYSQL_DATABASE}"
+          --execute="SELECT 1 FROM usuarios LIMIT 0; SELECT 1 FROM modelos LIMIT 0;
+          SELECT 1 FROM reservas LIMIT 0; SELECT 1 FROM actividades LIMIT 0;"
+      interval: 3s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    stop_grace_period: 30s
+
+  servidor:
+    build:
+      context: .
+      dockerfile: Servidor/Dockerfile
+    environment:
+      SERVIDOR_IP_ESCUCHA: 0.0.0.0
+      SERVIDOR_PUERTO: "8080"
+      MYSQL_CADENA_CONEXION: "Server=mysql;Port=3306;Database=edison;User=edison;Password=${MYSQL_PASSWORD:?Definir MYSQL_PASSWORD};CharSet=utf8mb4"
+      DIRECTORIO_IMAGENES: /app/imagenes
+      DIRECTORIO_COMPROBANTES: /app/comprobantes
+      PLAZO_RESERVA_SEGUNDOS: ${PLAZO_RESERVA_SEGUNDOS:-30}
+      TZ: America/Montevideo
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "${EDISON_PUERTO_HOST:-8080}:8080"
+    volumes:
+      - ${EDISON_DATOS:-./datos}/imagenes:/app/imagenes
+      - ${EDISON_DATOS:-./datos}/comprobantes:/app/comprobantes
+    stop_grace_period: 20s
+
+  cliente:
+    build:
+      context: .
+      dockerfile: Cliente/Dockerfile
+    profiles: [cliente]
+    environment:
+      SERVIDOR_HOST: servidor
+      SERVIDOR_PUERTO: "8080"
+      DIRECTORIO_DESCARGAS: /app/descargas
+      TZ: America/Montevideo
+    volumes:
+      - ${EDISON_DATOS:-./datos}/descargas:/app/descargas
+    stdin_open: true
+    tty: true
+    depends_on:
+      servidor:
+        condition: service_started
+
+volumes:
+  mysql-datos:
