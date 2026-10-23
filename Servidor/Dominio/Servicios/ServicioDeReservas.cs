@@ -202,7 +202,10 @@ public class ServicioDeReservas
                 // Solo una confirmación cuenta como compra en el historial. Un rechazo no registra nada.
                 await _reservas.ActualizarEstadoAsync(
                     reserva, Actividad.Compra(reserva.NombreDelModelo()));
-                comprobante = reserva.TomarDatosDeComprobante();
+                // DATETIME guarda segundos: la primera publicación usa el mismo snapshot que la recuperación.
+                Reserva persistida = await _reservas.BuscarAsync(idReserva)
+                    ?? throw new InvalidOperationException($"No existe la reserva aprobada {idReserva}");
+                comprobante = persistida.TomarDatosDeComprobante();
             }
             else
             {
