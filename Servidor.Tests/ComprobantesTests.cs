@@ -69,7 +69,7 @@ internal static class ComprobantesTests
         DateTime fecha = new(2026, 10, 23, 6, 1, 2, DateTimeKind.Utc);
         string solicitud = fecha.ToLocalTime().ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
         string confirmacion = fecha.AddSeconds(1).ToLocalTime().ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
-        string texto = $"Fecha de solicitud: {solicitud} (UTC-03:00, prueba)\nFecha de confirmación: {confirmacion} (UTC-03:00, prueba)\n";
+        string texto = $"Fecha de solicitud: {solicitud}\nFecha de confirmación: {confirmacion}\n";
         bool fallo = false;
         try { VerificarFechaDeConfirmacion(texto, fecha); }
         catch (Exception) { fallo = true; }
@@ -82,7 +82,7 @@ internal static class ComprobantesTests
     {
         const string etiqueta = "Fecha de confirmación: ";
         string linea = texto.Split('\n').Single(linea => linea.StartsWith(etiqueta, StringComparison.Ordinal));
-        string fecha = linea[etiqueta.Length..].Split(" (UTC", StringSplitOptions.None)[0];
+        string fecha = linea[etiqueta.Length..].TrimEnd('\r');
         string esperada = fechaUtc.ToLocalTime().ToString("dd-MM-yyyy HH:mm:ss", CultureInfo.InvariantCulture);
         Exigir(fecha == esperada, $"Fecha de confirmación esperada: {esperada}; obtenida: {fecha}");
     }

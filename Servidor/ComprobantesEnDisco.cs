@@ -200,10 +200,6 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
     // Las fechas se guardan en UTC y se convierten a hora local solo para mostrarlas.
     private static string EnHoraLocal(DateTime fechaUtc)
     {
-        DateTime local = fechaUtc.ToLocalTime();
-        TimeSpan desfase = TimeZoneInfo.Local.GetUtcOffset(fechaUtc);
-        string signo = desfase < TimeSpan.Zero ? "-" : "+";
-        return $"{local.ToString(FormatoDeFecha, CultureInfo.InvariantCulture)} " +
-               $"(UTC{signo}{desfase.Duration():hh\\:mm}, {TimeZoneInfo.Local.Id})";
+        return fechaUtc.ToLocalTime().ToString(FormatoDeFecha, CultureInfo.InvariantCulture);
     }
 }
