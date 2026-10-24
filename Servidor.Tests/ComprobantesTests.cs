@@ -40,6 +40,8 @@ internal static class ComprobantesTests
         await using EscenarioDeComprobantes e = new();
         Reserva r = await e.Aprobar();
         Exigir(r.Estado == EstadoDeReserva.Confirmada && e.Reservas.Compras == 1, "Debe confirmar y registrar una Compra");
+        Exigir(r.NumeroComprobante == 1 && Path.GetFileName(e.Ruta(r)) == "autor - Modelo recibo - 001.txt",
+            "La primera aprobación debe tener nombre legible y número persistido");
         ComprobarTexto(e, r, 100);
     }
 
@@ -407,7 +409,8 @@ internal sealed class EscenarioDeComprobantes : IAsyncDisposable
         Servicio = new(Reservas, Modelos, candado, Generador, plazo ?? TimeSpan.Zero, _apagado.Token);
         ModelosServicio = new(Modelos, Reservas, candado, new ImagenesEnDisco(Path.Combine(Base, "imagenes")));
     }
-    public string Ruta(Reserva r) => Path.Combine(Directorio, r.NombreSolicitante, r.Id + ".txt");
+    public string Ruta(Reserva r) => Disco.RutaDe(r.TomarDatosDeComprobante()
+        ?? new DatosDeComprobante(r.Id, r.NombreSolicitante, r.NombreModelo, 0, r.FechaCreacion, r.FechaCreacion));
     public async Task<Reserva> Aprobar()
     {
         Guid id = await Servicio.SolicitarReservaAsync("Modelo recibo", Usuario);
@@ -435,6 +438,7 @@ internal sealed class GeneradorDelegado : IGeneradorDeComprobantes
 internal sealed class ReservasEnPrueba : IRepositorioDeReservas
 {
     private readonly Dictionary<Guid, Reserva> _reservas = new();
+    private readonly Dictionary<(string Usuario, string Modelo), long> _secuencias = new();
     private readonly object _sincronizacion = new();
     public int Compras { get; private set; }
     public int Actualizaciones { get; private set; }
@@ -450,9 +454,9 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
         long segundos = (fecha.Ticks + TimeSpan.TicksPerSecond / 2) / TimeSpan.TicksPerSecond;
         return new DateTime(segundos * TimeSpan.TicksPerSecond, DateTimeKind.Utc);
     }
-    private Reserva Copiar(Reserva r) => Reserva.Restaurar(r.Id, r.NombreSolicitante, r.ModeloId, r.NombreModelo, r.Estado,
+    private Reserva Copiar(Reserva r, long? numero = null) => Reserva.Restaurar(r.Id, r.NombreSolicitante, r.ModeloId, r.NombreModelo, r.Estado,
         PersistirFecha(r.FechaCreacion), PersistirFecha(r.UltimaActualizacion), r.PrecioAprobado,
-        r.FechaAprobacion is DateTime fecha ? PersistirFecha(fecha) : null);
+        r.FechaAprobacion is DateTime fecha ? PersistirFecha(fecha) : null, numero ?? r.NumeroComprobante);
     public Task AgregarAsync(Reserva r, Actividad actividad)
     {
         lock (_sincronizacion) { _reservas.Add(r.Id, Copiar(r)); UltimaAgregada = r.Id; }
@@ -468,13 +472,21 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
         lock (_sincronizacion)
         {
             if (FallarCancelacion && r.Estado == EstadoDeReserva.Cancelada) throw new FallaSql();
-            _reservas[r.Id] = Copiar(r);
+            Reserva anterior = _reservas[r.Id];
+            long? numero = anterior.NumeroComprobante;
+            if (numero is null && anterior.FechaAprobacion is null && r.Estado == EstadoDeReserva.Confirmada)
+            {
+                var clave = (r.NombreSolicitante.ToUpperInvariant(), r.NombreModelo.ToUpperInvariant());
+                numero = _secuencias.GetValueOrDefault(clave) + 1;
+                _secuencias[clave] = numero.Value;
+            }
+            _reservas[r.Id] = Copiar(r, numero);
             Actualizaciones++;
             if (actividad?.Tipo == TipoActividad.Compra) Compras++;
         }
         return Task.CompletedTask;
     }
-    private IReadOnlyList<Reserva> Copias(Func<Reserva, bool> filtro) { lock (_sincronizacion) return _reservas.Values.Where(filtro).Select(Copiar).ToArray(); }
+    private IReadOnlyList<Reserva> Copias(Func<Reserva, bool> filtro) { lock (_sincronizacion) return _reservas.Values.Where(filtro).Select(r => Copiar(r)).ToArray(); }
     public Task<IReadOnlyList<Reserva>> ListarDeAsync(string usuario) => Task.FromResult(Copias(r => r.NombreSolicitante == usuario));
     public Task<IReadOnlyList<Reserva>> ListarPendientesAsync() => Task.FromResult(Copias(r => r.EstaPendiente));
     public Task<IReadOnlyList<Reserva>> ListarParaComprobantesAsync(CancellationToken token = default)

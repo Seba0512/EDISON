@@ -6,7 +6,7 @@ using Servidor.Dominio.Servicios;
 
 namespace Servidor;
 
-// Escribe DIRECTORIO_COMPROBANTES/<usuario>/<idReserva>.txt. El texto se arma a mano: el
+// Escribe un nombre legible por comprador/modelo/número; conserva los GUID históricos. El
 // comprobante no pasa por ningún serializador.
 internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
 {
@@ -45,9 +45,9 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
         {
             string carpeta = CarpetaDe(comprobante.NombreSolicitante);
             Directory.CreateDirectory(carpeta);
-            string ruta = Path.Combine(carpeta, $"{comprobante.IdReserva}.txt");
+            string ruta = RutaDe(comprobante);
             ExigirDentroDelDirectorio(Path.GetFullPath(ruta));
-            LimpiarTemporales(carpeta, comprobante.IdReserva);
+            LimpiarTemporales(carpeta, Path.GetFileName(ruta));
             string texto = ArmarTexto(comprobante);
             if (File.Exists(ruta))
             {
@@ -100,11 +100,49 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
         }
     }
 
-    private static void LimpiarTemporales(string carpeta, Guid idReserva)
+    internal string RutaDe(DatosDeComprobante comprobante)
+    {
+        string nombre = comprobante.NumeroComprobante is long numero
+            ? NombreNumerado(comprobante, numero)
+            : $"{comprobante.IdReserva}.txt";
+        string ruta = Path.GetFullPath(Path.Combine(CarpetaDe(comprobante.NombreSolicitante), nombre));
+        ExigirDentroDelDirectorio(ruta);
+        return ruta;
+    }
+
+    private static string NombreNumerado(DatosDeComprobante comprobante, long numero)
+    {
+        if (numero <= 0) throw new ArgumentOutOfRangeException(nameof(numero));
+        string usuario = CarpetaPara(comprobante.NombreSolicitante);
+        string modelo = CarpetaPara(comprobante.NombreModelo);
+        string correlativo = numero.ToString("D3", CultureInfo.InvariantCulture);
+        string nombre = $"{usuario} - {modelo} - {correlativo}.txt";
+        // Reserva también espacio para el sufijo único del archivo temporal.
+        if (Codificacion.GetByteCount(nombre) <= 210) return nombre;
+
+        // Los escapes o Unicode pueden superar el límite del filesystem. Solo en esos extremos
+        // se acorta el texto y se conserva el GUID completo para no crear colisiones por truncado.
+        return $"{Acortar(usuario, 50)} - {Acortar(modelo, 90)} - {correlativo} - {comprobante.IdReserva}.txt";
+    }
+
+    private static string Acortar(string texto, int maximoBytes)
+    {
+        StringBuilder resultado = new();
+        int bytes = 0;
+        foreach (Rune caracter in texto.EnumerateRunes())
+        {
+            if (bytes + caracter.Utf8SequenceLength > maximoBytes) break;
+            resultado.Append(caracter.ToString());
+            bytes += caracter.Utf8SequenceLength;
+        }
+        return resultado.ToString();
+    }
+
+    private static void LimpiarTemporales(string carpeta, string nombreArchivo)
     {
         // Compatibilidad con el temporal anterior y con los nuevos de nombre único.
-        IntentarBorrarTemporal(Path.Combine(carpeta, $"{idReserva}.txt.tmp"));
-        foreach (string ruta in Directory.EnumerateFiles(carpeta, $"{idReserva}.txt.*.tmp"))
+        IntentarBorrarTemporal(Path.Combine(carpeta, $"{nombreArchivo}.tmp"));
+        foreach (string ruta in Directory.EnumerateFiles(carpeta, $"{nombreArchivo}.*.tmp"))
         {
             IntentarBorrarTemporal(ruta);
         }

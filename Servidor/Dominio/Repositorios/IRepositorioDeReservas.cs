@@ -10,6 +10,8 @@ public interface IRepositorioDeReservas
 
     Task<Reserva?> BuscarAsync(Guid idReserva);
 
+    // La primera aprobación asigna también su número por usuario/modelo, en la misma transacción.
+    // BuscarAsync devuelve el snapshot persistido, incluido ese número. Cancelar no lo cambia.
     Task ActualizarEstadoAsync(Reserva reserva, Actividad? actividad);
 
     Task<IReadOnlyList<Reserva>> ListarDeAsync(string nombreUsuario);

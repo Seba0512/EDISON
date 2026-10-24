@@ -7,7 +7,7 @@ namespace Servidor.Persistencia;
 internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
 {
     private const string Columnas =
-        "id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion, precio_aprobado, fecha_aprobacion";
+        "id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion, precio_aprobado, fecha_aprobacion, numero_comprobante";
 
     private readonly FabricaDeConexionesMysql _conexiones;
 
@@ -22,7 +22,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
         await using (MySqlCommand comando = new(
             $"INSERT INTO reservas ({Columnas}) " +
-            "VALUES (@id, @usuario, @modeloId, @nombreModelo, @estado, @fechaCreacion, @ultimaActualizacion, @precioAprobado, @fechaAprobacion)",
+            "VALUES (@id, @usuario, @modeloId, @nombreModelo, @estado, @fechaCreacion, @ultimaActualizacion, @precioAprobado, @fechaAprobacion, @numeroComprobante)",
             conexion,
             transaccion))
         {
@@ -35,6 +35,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             comando.Parameters.AddWithValue("@ultimaActualizacion", reserva.UltimaActualizacion);
             comando.Parameters.AddWithValue("@precioAprobado", reserva.PrecioAprobado);
             comando.Parameters.AddWithValue("@fechaAprobacion", reserva.FechaAprobacion);
+            comando.Parameters.AddWithValue("@numeroComprobante", reserva.NumeroComprobante);
             await comando.ExecuteNonQueryAsync();
         }
 
@@ -57,10 +58,12 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync();
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
+        long? numero = await NumeroParaAprobacionAsync(reserva, conexion, transaccion);
         await using (MySqlCommand comando = new(
             "UPDATE reservas SET estado = @estado, ultima_actualizacion = @ultimaActualizacion, " +
             "precio_aprobado = COALESCE(precio_aprobado, @precioAprobado), " +
-            "fecha_aprobacion = COALESCE(fecha_aprobacion, @fechaAprobacion) WHERE id = @id",
+            "fecha_aprobacion = COALESCE(fecha_aprobacion, @fechaAprobacion), " +
+            "numero_comprobante = COALESCE(numero_comprobante, @numeroComprobante) WHERE id = @id",
             conexion,
             transaccion))
         {
@@ -69,6 +72,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             comando.Parameters.AddWithValue("@id", reserva.Id.ToString());
             comando.Parameters.AddWithValue("@precioAprobado", reserva.PrecioAprobado);
             comando.Parameters.AddWithValue("@fechaAprobacion", reserva.FechaAprobacion);
+            comando.Parameters.AddWithValue("@numeroComprobante", numero);
             await comando.ExecuteNonQueryAsync();
         }
 
@@ -79,6 +83,45 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
         }
 
         await transaccion.CommitAsync();
+    }
+
+    private static async Task<long?> NumeroParaAprobacionAsync(
+        Reserva reserva, MySqlConnection conexion, MySqlTransaction transaccion)
+    {
+        string usuario;
+        string modelo;
+        // El bloqueo impide asignar dos veces al mismo id, incluso desde conexiones diferentes.
+        await using (MySqlCommand consulta = new(
+            "SELECT numero_comprobante, fecha_aprobacion, usuario, nombre_modelo FROM reservas WHERE id = @id FOR UPDATE",
+            conexion, transaccion))
+        {
+            consulta.Parameters.AddWithValue("@id", reserva.Id.ToString());
+            await using MySqlDataReader lector = await consulta.ExecuteReaderAsync();
+            if (!await lector.ReadAsync()) throw new InvalidOperationException($"No existe la reserva {reserva.Id}");
+            if (!lector.IsDBNull(0)) return lector.GetInt64(0);
+            // Una aprobación histórica sin número conserva el nombre GUID para siempre.
+            if (!lector.IsDBNull(1) || reserva.Estado != EstadoDeReserva.Confirmada
+                || reserva.PrecioAprobado is not > 0 || reserva.FechaAprobacion is null) return null;
+            usuario = lector.GetString(2);
+            modelo = lector.GetString(3);
+        }
+
+        // InnoDB serializa esta fila por comprador/modelo. Un rollback revierte también el contador.
+        await using (MySqlCommand asignar = new(
+            "INSERT INTO secuencias_comprobantes (usuario, nombre_modelo, ultimo_numero) VALUES (@usuario, @modelo, 1) " +
+            "ON DUPLICATE KEY UPDATE ultimo_numero = ultimo_numero + 1", conexion, transaccion))
+        {
+            asignar.Parameters.AddWithValue("@usuario", usuario);
+            asignar.Parameters.AddWithValue("@modelo", modelo);
+            await asignar.ExecuteNonQueryAsync();
+        }
+
+        await using MySqlCommand numero = new(
+            "SELECT ultimo_numero FROM secuencias_comprobantes WHERE usuario = @usuario AND nombre_modelo = @modelo",
+            conexion, transaccion);
+        numero.Parameters.AddWithValue("@usuario", usuario);
+        numero.Parameters.AddWithValue("@modelo", modelo);
+        return Convert.ToInt64(await numero.ExecuteScalarAsync());
     }
 
     public Task<IReadOnlyList<Reserva>> ListarDeAsync(string nombreUsuario)
@@ -143,6 +186,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             lector.GetDateTime(5),
             lector.GetDateTime(6),
             lector.IsDBNull(7) ? null : lector.GetDecimal(7),
-            lector.IsDBNull(8) ? null : lector.GetDateTime(8));
+            lector.IsDBNull(8) ? null : lector.GetDateTime(8),
+            lector.IsDBNull(9) ? null : lector.GetInt64(9));
     }
 }

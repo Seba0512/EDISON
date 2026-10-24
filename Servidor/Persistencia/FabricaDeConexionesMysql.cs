@@ -50,9 +50,17 @@ internal sealed class FabricaDeConexionesMysql
         try
         {
             await using MySqlConnection conexion = await AbrirAsync(token);
-            await using MySqlCommand consulta = new("SELECT 1", conexion);
+            await using MySqlCommand consulta = new(
+                "SELECT numero_comprobante FROM reservas LIMIT 0; " +
+                "SELECT ultimo_numero FROM secuencias_comprobantes LIMIT 0", conexion);
             await consulta.ExecuteScalarAsync(token);
             return true;
+        }
+        catch (MySqlException excepcion) when (excepcion.Number is 1054 or 1146)
+        {
+            throw new Common.ConfiguracionInvalidaException(
+                "El esquema MySQL está desactualizado. Aplicar las migraciones 001_datos_de_aprobacion.sql " +
+                "y 002_numeracion_comprobantes.sql antes de iniciar el servidor.");
         }
         catch (MySqlException excepcion) when (intento < intentos)
         {

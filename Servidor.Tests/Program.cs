@@ -16,7 +16,7 @@ if (args.Length > 0) return await IntegracionMysql.Ejecutar(args);
 int fallidas = 0;
 int aprobadas = 0;
 int omitidas = 0;
-foreach (var prueba in Pruebas.Casos().Concat(ComprobantesTests.Casos()))
+foreach (var prueba in Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(NumeracionComprobantesTests.Casos()))
 {
     if (prueba.SoloWindows && !OperatingSystem.IsWindows())
     {

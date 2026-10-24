@@ -12,14 +12,15 @@ services:
       - mysql-datos:/var/lib/mysql
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      # TCP + credenciales de la aplicación + las cuatro tablas, incluso si están vacías.
+      # TCP + credenciales de la aplicación + esquema vigente, incluso si las tablas están vacías.
       test:
         - CMD-SHELL
         - >-
           MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=TCP -h 127.0.0.1
           -u "$${MYSQL_USER}" --database="$${MYSQL_DATABASE}"
           --execute="SELECT 1 FROM usuarios LIMIT 0; SELECT 1 FROM modelos LIMIT 0;
-          SELECT 1 FROM reservas LIMIT 0; SELECT 1 FROM actividades LIMIT 0;"
+          SELECT numero_comprobante FROM reservas LIMIT 0; SELECT 1 FROM actividades LIMIT 0;
+          SELECT ultimo_numero FROM secuencias_comprobantes LIMIT 0;"
       interval: 3s
       timeout: 5s
       retries: 30

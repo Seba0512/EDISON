@@ -7,4 +7,5 @@ public sealed record DatosDeComprobante(
     string NombreModelo,
     decimal Precio,
     DateTime FechaSolicitud,
-    DateTime FechaAprobacion);
+    DateTime FechaAprobacion,
+    long? NumeroComprobante = null);

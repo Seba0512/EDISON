@@ -43,19 +43,30 @@ CREATE TABLE IF NOT EXISTS reservas (
     id                   CHAR(36) NOT NULL,
     usuario              VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci NOT NULL,
     modelo_id            INT NULL,
-    nombre_modelo        VARCHAR(60) NOT NULL,
+    nombre_modelo        VARCHAR(60) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci NOT NULL,
     estado               VARCHAR(12) NOT NULL,
     fecha_creacion       DATETIME NOT NULL,
     ultima_actualizacion DATETIME NOT NULL,
     -- Solo se completan al aprobar; se conservan aunque después se cancele la reserva.
     precio_aprobado      DECIMAL(12, 2) NULL,
     fecha_aprobacion     DATETIME NULL,
+    numero_comprobante   BIGINT NULL,
     PRIMARY KEY (id),
+    UNIQUE KEY uq_reservas_comprobante (usuario, nombre_modelo, numero_comprobante),
     KEY ix_reservas_modelo_estado (modelo_id, estado),
     KEY ix_reservas_usuario (usuario),
     KEY ix_reservas_estado (estado),
     CONSTRAINT fk_reservas_usuario FOREIGN KEY (usuario) REFERENCES usuarios (nombre),
     CONSTRAINT fk_reservas_modelo FOREIGN KEY (modelo_id) REFERENCES modelos (id) ON DELETE SET NULL
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- El nombre histórico mantiene la secuencia aunque se elimine y vuelva a crear el modelo.
+CREATE TABLE IF NOT EXISTS secuencias_comprobantes (
+    usuario         VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci NOT NULL,
+    nombre_modelo   VARCHAR(60) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_ci NOT NULL,
+    ultimo_numero   BIGINT NOT NULL,
+    PRIMARY KEY (usuario, nombre_modelo),
+    CONSTRAINT fk_secuencias_usuario FOREIGN KEY (usuario) REFERENCES usuarios (nombre)
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS actividades (

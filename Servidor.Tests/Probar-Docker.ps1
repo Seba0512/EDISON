@@ -32,9 +32,9 @@ function DotnetExigir([string[]]$Argumentos) {
     & dotnet @Argumentos 2>&1 | Tee-Object -FilePath $salidaLog -Append
     if ($LASTEXITCODE -ne 0) { throw ('dotnet falló: ' + $Argumentos[0]) }
 }
-function MigrarMysql {
+function MigrarMysql([string]$Archivo) {
     foreach ($intento in 1..2) {
-        Get-Content -LiteralPath (Join-Path $raiz 'db\migrations\001_datos_de_aprobacion.sql') -Raw |
+        Get-Content -LiteralPath (Join-Path $raiz ('db\migrations\' + $Archivo)) -Raw |
             & docker exec -i -e MYSQL_PWD=h04_solo_pruebas $mysql mysql -u root 2>&1 |
             Tee-Object -FilePath $salidaLog -Append
         if ($LASTEXITCODE -ne 0) { throw "Falló la migración aislada en el intento $intento" }
@@ -65,22 +65,31 @@ function CrearServidor {
     $script:servidorCreado = $true
 }
 function VerificarServidor {
-    $inicioActual = DockerExigir -Argumentos @('inspect', '--format', '{{.State.StartedAt}}', $servidor)
     $reloj = [Diagnostics.Stopwatch]::StartNew()
     $listo = $false
     while (-not $listo -and $reloj.Elapsed.TotalSeconds -lt 40) {
-        $log = DockerExigir -Argumentos @('logs', '--since', $inicioActual, $servidor)
-        $listo = ($log -join "`n").Contains('Servidor escuchando')
-        if (-not $listo) { Start-Sleep -Milliseconds 250 }
+        # Docker puede publicar el puerto antes de que .NET escuche. Verificar una operación real
+        # evita tomar un log anterior como readiness después de restart. El puerto puede cambiar.
+        $puerto = ((DockerExigir -Argumentos @('port', $servidor, '8080')) -split ':')[-1].Trim()
+        $salida = & dotnet (Join-Path $publicado 'Servidor.Tests.dll') '--verificar-docker' $puerto 2>&1
+        $listo = $LASTEXITCODE -eq 0
+        $salida | Tee-Object -FilePath $salidaLog -Append
+        if (-not $listo) {
+            if (($salida -join "`n") -notmatch 'ConexionCerradaException|SocketException|OperationCanceledException') {
+                throw 'Falló una comprobación funcional del servidor; no se reintenta'
+            }
+            Start-Sleep -Milliseconds 500
+        }
     }
     if (-not $listo) {
         DockerExigir -Argumentos @('inspect', '--format', '{{json .State}}', $servidor)
         DockerExigir -Argumentos @('logs', '--timestamps', $servidor)
         throw 'Servidor de prueba no arrancó'
     }
-    $puerto = ((DockerExigir -Argumentos @('port', $servidor, '8080')) -split ':')[-1].Trim()
-    DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--verificar-docker', $puerto)
-    if ($Comprobantes) { DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-verificar') }
+    if ($Comprobantes) {
+        DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-verificar')
+        DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-numeracion-reinicio')
+    }
 }
 function QuitarPropio([string]$Nombre) {
     $etiqueta = DockerExigir -Argumentos @('inspect', '--format', '{{index .Config.Labels "auditoria"}}', $Nombre)
@@ -107,7 +116,9 @@ try {
         # Esquema anterior con datos persistidos: init.sql no se ejecuta otra vez al recrear el volumen.
         $initDePrueba = Join-Path $datos 'init-anterior.sql'
         $esquema = Get-Content -LiteralPath (Join-Path $raiz 'db\init.sql') -Raw
-        $esquema = [regex]::Replace($esquema, '(?m)^\s*(precio_aprobado|fecha_aprobacion)\b[^\r\n]*\r?\n', '')
+        $esquema = [regex]::Replace($esquema, '(?m)^\s*(precio_aprobado|fecha_aprobacion|numero_comprobante)\b[^\r\n]*\r?\n', '')
+        $esquema = [regex]::Replace($esquema, '(?m)^\s*UNIQUE KEY uq_reservas_comprobante[^\r\n]*\r?\n', '')
+        $esquema = [regex]::Replace($esquema, '(?s)CREATE TABLE IF NOT EXISTS secuencias_comprobantes \(.*?;\r?\n', '')
         [IO.File]::WriteAllText($initDePrueba, $esquema, [Text.UTF8Encoding]::new($false))
     }
     CrearMysql
@@ -115,7 +126,9 @@ try {
     $env:H04_DIRECTORIO = $imagenes
     if ($Comprobantes) {
         DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-legacy')
-        MigrarMysql
+        MigrarMysql '001_datos_de_aprobacion.sql'
+        DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-pre-numeracion')
+        MigrarMysql '002_numeracion_comprobantes.sql'
         DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-migracion')
         DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'), '--comprobantes-mysql')
     }

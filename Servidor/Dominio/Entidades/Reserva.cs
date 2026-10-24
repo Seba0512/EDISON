@@ -42,11 +42,14 @@ public class Reserva
 
     public DateTime? FechaAprobacion { get; private set; }
 
+    // Permanente desde la aprobación. Null identifica comprobantes anteriores a la numeración.
+    public long? NumeroComprobante { get; private set; }
+
     public DatosDeComprobante? TomarDatosDeComprobante()
     {
         return PrecioAprobado is > 0 && FechaAprobacion is DateTime aprobacion
             ? new DatosDeComprobante(Id, NombreSolicitante, NombreModelo, PrecioAprobado.Value,
-                FechaCreacion, aprobacion)
+                FechaCreacion, aprobacion, NumeroComprobante)
             : null;
     }
 
@@ -89,7 +92,8 @@ public class Reserva
         DateTime fechaCreacion,
         DateTime ultimaActualizacion,
         decimal? precioAprobado = null,
-        DateTime? fechaAprobacion = null)
+        DateTime? fechaAprobacion = null,
+        long? numeroComprobante = null)
     {
         Reserva reserva = new Reserva(
             id,
@@ -100,6 +104,7 @@ public class Reserva
             DateTime.SpecifyKind(fechaCreacion, DateTimeKind.Utc),
             DateTime.SpecifyKind(ultimaActualizacion, DateTimeKind.Utc));
         reserva.PrecioAprobado = precioAprobado;
+        reserva.NumeroComprobante = numeroComprobante;
         reserva.FechaAprobacion = fechaAprobacion is DateTime fecha
             ? DateTime.SpecifyKind(fecha, DateTimeKind.Utc)
             : null;
