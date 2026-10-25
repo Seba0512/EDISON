@@ -9,7 +9,7 @@ Grupo M6CD, octubre de 2026
 | Integrante | Número de estudiante |
 |---|---|
 | Sebastián Luciardi | 274754 |
-| Juan *(completar apellido)* | 328344 |
+| Juan Ferreiro | 328344 |
 | Andrés Bustamante | 302420 |
 
 ## 1. Alcance de la entrega
@@ -178,6 +178,10 @@ En la verificación del 24/10/2026 pasaron 50 casos en Windows y 46 en Linux, si
 adicionales dependen de bloqueos exclusivos de Windows y no aplican a Linux. La compilación Release
 finalizó sin errores ni advertencias. Las pruebas usaron datos y contenedores aislados.
 
+El script `Servidor.Tests/Probar-Docker.ps1` se ejecuta con PowerShell 7 (`pwsh`). Con Windows
+PowerShell 5.1 se interrumpe en el primer mensaje que una prueba escribe a propósito en la salida
+de errores, porque esa versión lo trata como un error del comando.
+
 Estas pruebas cubren los cambios descritos; no equivalen a una regresión exhaustiva de todo el
 sistema. No se simularon averías físicas, un disco físicamente lleno ni la pérdida de respuesta de
 la base justo al confirmar una operación.
@@ -290,6 +294,8 @@ eliminar un contenedor no elimina sus datos guardados allí. Un volumen tampoco 
 - Los nombres de usuario tienen entre 3 y 20 caracteres y aceptan letras, números, espacios,
   puntos, guiones y guiones bajos. Empiezan y terminan con letra o número y evitan los nombres
   reservados de Windows. Los nombres no distinguen mayúsculas, pero sí tildes.
+- Los nombres de modelo tienen entre 2 y 60 caracteres y admiten cualquier carácter salvo `#`.
+  Tampoco distinguen mayúsculas, pero sí tildes.
 - El plazo habitual de una reserva es de 30 segundos y puede configurarse entre un segundo y un día.
 - Los precios se redondean a enteros y su máximo es 9.999.999.999.
 - Se conceden 20 segundos para detener el servidor en Docker y permitir su cierre coordinado.
@@ -311,6 +317,7 @@ eliminar un contenedor no elimina sus datos guardados allí. Un volumen tampoco 
 
 ## 7. Declaración de uso de IA
 
+Las herramientas de IA se utilizaron para acortar tiempos y cumplir con los plazos establecidos.
 Se indica la herramienta y el contexto de cada asistencia. El equipo es responsable de revisar y
 comprender el trabajo presentado. Se conservan las revisiones pendientes sin afirmar que ya ocurrieron.
 
@@ -326,7 +333,13 @@ Según la declaración previa, las observaciones se contrastaron con el código 
 se compilaron y probaron con MySQL en Docker. Las decisiones que alteraban reglas de la primera
 entrega se descartaron o se adaptaron para conservarlas.
 
-### Juan *(completar)*
+### Juan Ferreiro *(completar)*
+
+**Herramienta:** Claude Code (Anthropic), modelo Claude Opus 5.5, 25 de octubre de 2026.
+
+Se utilizó para verificar el cumplimiento de las letras de ambas entregas, ejecutar una prueba de
+punta a punta con Docker Compose, contrastar la documentación con el código y corregir las
+diferencias encontradas en este documento, en el documento PDF y en los diagramas.
 
 *Completar herramientas y contexto de uso en configuración, ejecución asíncrona, persistencia
 MySQL y cancelación de reservas con comprobantes.*
