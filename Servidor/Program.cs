@@ -48,7 +48,7 @@ internal static class Program
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine(
-                $"No se pudieron preparar las carpetas de imágenes o comprobantes: {exception.Message}");
+                $"Error de entrada/salida del servidor: {exception.Message}");
             return 1;
         }
     }
@@ -137,7 +137,8 @@ internal static class Program
             // Console.ReadLine no tiene versión async ni cancelable, así que se lo aísla en un
             // Task.Run (única razón de ser de ese Task.Run) y se espera la orden o la señal.
             Task ordenDeSalida = Task.Run(LeerOrdenesDeConsola);
-            await Task.WhenAny(ordenDeSalida, Task.Delay(Timeout.Infinite, cierre));
+            Task terminada = await Task.WhenAny(ordenDeSalida, Task.Delay(Timeout.Infinite, cierre));
+            await terminada;
         }
         catch (OperationCanceledException)
         {
