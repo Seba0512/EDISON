@@ -245,7 +245,7 @@ internal sealed class Menu
     private async Task HistorialAsync()
         => Presentadores.MostrarHistorial(await _conexion.HistorialAsync());
 
-    // La única causa realista de rechazo de una consulta por nombre es que el modelo no existe.
+    // ER transmite el motivo como texto: solo el rechazo por ausencia significa que no existe.
     private async Task<bool> ExisteModeloAsync(string nombre)
     {
         try
@@ -253,7 +253,8 @@ internal sealed class Menu
             await _conexion.ConsultarAsync(nombre);
             return true;
         }
-        catch (OperacionRechazadaException)
+        catch (OperacionRechazadaException excepcion) when (
+            excepcion.Message.Equals($"No existe el modelo {nombre.Trim()}", StringComparison.Ordinal))
         {
             return false;
         }
