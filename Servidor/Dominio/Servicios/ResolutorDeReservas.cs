@@ -51,13 +51,26 @@ public sealed class ResolutorDeReservas
         }
     }
 
-    // La continuación corre aunque la espera ya haya terminado al registrarla, así que ninguna
-    // espera terminada queda en el conjunto.
+    // Se registra antes de esperarla: si la espera ya terminó, el await sigue de largo y el finally
+    // la saca enseguida, así que ninguna espera terminada queda en el conjunto.
     private void Seguir(Task espera)
     {
         _enCurso.TryAdd(espera, 0);
-        _ = espera.ContinueWith(
-            terminada => _enCurso.TryRemove(terminada, out _), TaskScheduler.Default);
+        _ = QuitarAlTerminarAsync(espera);
+    }
+
+    // ResolverTrasDemoraAsync atrapa sus propias excepciones, así que este await no espera errores:
+    // solo marca el punto en que la espera terminó.
+    private async Task QuitarAlTerminarAsync(Task espera)
+    {
+        try
+        {
+            await espera;
+        }
+        finally
+        {
+            _enCurso.TryRemove(espera, out _);
+        }
     }
 
     private async Task ResolverTrasDemoraAsync(
