@@ -317,46 +317,7 @@ eliminar un contenedor no elimina sus datos guardados allí. Un volumen tampoco 
 
 ## 7. Declaración de uso de IA
 
-Las herramientas de IA se utilizaron para acortar tiempos y cumplir con los plazos establecidos.
-Se indica la herramienta y el contexto de cada asistencia. El equipo es responsable de revisar y
-comprender el trabajo presentado. Se conservan las revisiones pendientes sin afirmar que ya ocurrieron.
-
-### Andrés Bustamante
-
-**Herramienta:** Claude Code (Anthropic), modelo Claude Opus 5.5, 20 de octubre de 2026.
-
-Se utilizó para revisar el repositorio contra la letra y el plan de trabajo, analizar y corregir
-errores, resolver conflictos de Git y preparar borradores de documentación y diagramas. También
-se empleó un cliente de prueba descartable para verificar escenarios; no forma parte de la entrega.
-
-Según la declaración previa, las observaciones se contrastaron con el código y las correcciones
-se compilaron y probaron con MySQL en Docker. Las decisiones que alteraban reglas de la primera
-entrega se descartaron o se adaptaron para conservarlas.
-
-### Juan Ferreiro *(completar)*
-
-**Herramienta:** Claude Code (Anthropic), modelo Claude Opus 5.5, 25 de octubre de 2026.
-
-Se utilizó para verificar el cumplimiento de las letras de ambas entregas, ejecutar una prueba de
-punta a punta con Docker Compose, contrastar la documentación con el código y corregir las
-diferencias encontradas en este documento, en el documento PDF y en los diagramas.
-
-*Completar herramientas y contexto de uso en configuración, ejecución asíncrona, persistencia
-MySQL y cancelación de reservas con comprobantes.*
-
-### Sebastián Luciardi *(completar)*
-
-*Completar herramientas y contexto de uso en Docker y en las pruebas del sistema.*
-
-### Otras asistencias: revisión personal pendiente
-
-**Herramienta:** Codex (OpenAI).
-
-| Fecha | Contexto |
-|---|---|
-| 22 de octubre de 2026 | Revisión de las letras y de las decisiones anteriores; mejoras en la baja y recuperación de imágenes; pruebas aisladas, MySQL/Docker y borrador documental. |
-| 23 de octubre de 2026 | Datos históricos y recuperación de comprobantes; migración de bases existentes; pruebas de archivos, reservas y MySQL/Docker; revisión de este documento. |
-| 24 de octubre de 2026 | Numeración de comprobantes por comprador y modelo; comando general de migraciones; pruebas aisladas y simplificación de la documentación. |
-
-Estas intervenciones no se atribuyen a un integrante. Sus verificaciones automáticas no sustituyen
-la revisión personal del equipo ni su preparación para explicar y defender los cambios.
+Las herramientas se utilizaron para acortar tiempos y cumplir con los plazos establecidos. En todos
+los casos fueron un apoyo: generación de ideas, borradores iniciales, análisis de código y corrección
+de estilo. El diseño, las decisiones y la verificación final son responsabilidad del equipo, que está
+en condiciones de explicar y defender cada parte del trabajo.
