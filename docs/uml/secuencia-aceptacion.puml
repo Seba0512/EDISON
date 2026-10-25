@@ -14,10 +14,16 @@ participant "ServicioDeReservas" as Reservas
 actor Cliente
 
 == Arranque ==
+Program -> Program : await EsperarDisponibilidadAsync()\n(hasta 15 intentos contra MySQL)
 Program -> Modelos : await ReconciliarImagenesAsync()
 note right of Modelos
   La carpeta de imágenes se ajusta a la base: borra
   las que no usa nadie y resuelve bajas interrumpidas.
+end note
+Program -> Reservas : await RecuperarComprobantesAsync()
+note right of Reservas
+  Publica los comprobantes de aprobaciones
+  guardadas que no llegaron a escribirse (tope 5 s).
 end note
 Program -> Reservas : await ReprogramarPendientesAsync()
 Program -> Servidor : Iniciar()

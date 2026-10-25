@@ -16,7 +16,7 @@ package "Dominio.Servicios" as PServicios {
   class ServicioDeModelos {
     +AltaDeModeloAsync(ficha, creador) : Task
     +ModificarModeloAsync(ficha, solicitante) : Task
-    +EliminarModeloAsync(nombre, solicitante) : Task
+    +EliminarModeloAsync(nombre, solicitante) : Task<bool>
     +CambiarImagenDeModeloAsync(nombre, archivo, solicitante) : Task<string>
     +BuscarAsync(filtro) : Task<IReadOnlyList<LecturaDeModelo>>
     +ConsultarLecturaAsync(nombre) : Task<LecturaDeModelo>
@@ -24,7 +24,9 @@ package "Dominio.Servicios" as PServicios {
   }
   class ServicioDeReservas {
     -plazoDeResolucion : TimeSpan
+    -apagado : CancellationToken
     +ReprogramarPendientesAsync() : Task
+    +RecuperarComprobantesAsync(token) : Task
     +EsperarResolucionesEnCursoAsync(esperaMaxima) : Task
     +SolicitarReservaAsync(modelo, solicitante) : Task<Guid>
     +CancelarReservaAsync(id, solicitante) : Task
@@ -45,12 +47,12 @@ package "Dominio.Servicios" as PServicios {
     +Liberar()
   }
   interface IGeneradorDeComprobantes {
-    +GenerarAsync(reserva, precio) : Task
+    +GenerarAsync(comprobante, token) : Task
   }
   interface IImagenesDeModelos {
     +Apartar(archivo)
-    +Descartar(archivo)
-    +Restaurar(archivo)
+    +Descartar(archivo) : bool
+    +Restaurar(archivo) : bool
     +Reconciliar(imagenesEnUso)
   }
 }
@@ -74,6 +76,7 @@ package "Dominio.Repositorios" as PRepositorios {
     +ActualizarEstadoAsync(reserva, actividad?) : Task
     +ListarDeAsync(usuario) : Task<IReadOnlyList<Reserva>>
     +ListarPendientesAsync() : Task<IReadOnlyList<Reserva>>
+    +ListarParaComprobantesAsync(token) : Task<IReadOnlyList<Reserva>>
     +ContarConfirmadasAsync(idModelo) : Task<int>
     +ContarActivasAsync(idModelo) : Task<int>
   }
@@ -118,11 +121,24 @@ package "Dominio.Entidades" as PEntidades {
     +NombreModelo : string
     {field} +FechaCreacion : DateTime (UTC)
     {field} +UltimaActualizacion : DateTime (UTC)
+    +PrecioAprobado : decimal?
+    {field} +FechaAprobacion : DateTime? (UTC)
+    +NumeroComprobante : long?
     +EstaPendiente : bool
     +FueHechaPor(usuario) : bool
-    ~Confirmar()
+    +TomarDatosDeComprobante() : DatosDeComprobante?
+    ~Confirmar(precio)
     ~Rechazar()
     ~Cancelar()
+  }
+  class DatosDeComprobante <<record>> {
+    +IdReserva : Guid
+    +NombreSolicitante : string
+    +NombreModelo : string
+    +Precio : decimal
+    +FechaSolicitud : DateTime
+    +FechaAprobacion : DateTime
+    +NumeroComprobante : long?
   }
   enum EstadoDeReserva {
     Pendiente
@@ -165,6 +181,8 @@ VehiculoModelo *-- "1" DatosDeModelo
 Reserva --> "1" EstadoDeReserva
 Actividad --> "1" TipoActividad
 Reserva ..> VehiculoModelo : se crea a partir de >
+Reserva ..> DatosDeComprobante
+IGeneradorDeComprobantes ..> DatosDeComprobante
 
 IRepositorioDeUsuarios ..> Usuario
 IRepositorioDeModelos ..> VehiculoModelo
