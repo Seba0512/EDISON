@@ -117,5 +117,7 @@ iniciar el servidor.
 
 ## Documentación
 
-- [Documentación del obligatorio](docs/obligatorio-2.md).
+- [Documento de la entrega 2](docs/Obligatorio2-Edison.pdf) (PDF) y su [fuente editable](docs/Obligatorio2-Edison.docx) (Word).
+- [Notas de trabajo de la entrega 2](docs/obligatorio-2.md).
 - [Especificación del protocolo](docs/protocolo.md).
+- [Diagramas PlantUML](docs/uml/).
