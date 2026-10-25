@@ -20,33 +20,38 @@ Servicio -> Candado : await TomarAsync()
 Servicio -> Repos : await ObtenerAsync(modelo)
 Servicio -> Repos : await AgregarAsync(reserva Pendiente, actividad)
 Repos -> MySQL : INSERT reserva + actividad\n(una transacción)
-Servicio -> Candado : Liberar()
 Servicio -> Resolutor : Programar(id, plazo)
 activate Resolutor
 note right of Resolutor
+  Se programa antes de liberar el candado: una
+  cancelación posterior siempre encuentra el CTS.
   CTS propio de la reserva, vinculado al token
   de apagado (CreateLinkedTokenSource).
   ResolverTrasDemoraAsync:
   await Task.Delay(plazo, cts.Token)
   No ocupa ningún hilo mientras espera.
 end note
+Servicio -> Candado : Liberar()
 Servicio --> Sesion : id
 Sesion --> Cliente : OK "Reserva <id> creada, pendiente"
 
 alt vence el plazo
   Resolutor -> Servicio : ResolverReservaAsync(id)
-  Servicio -> Candado : await TomarAsync()
+  Servicio -> Candado : await TomarAsync(apagado)
   Servicio -> Repos : await BuscarAsync(id)
   alt la reserva ya no está Pendiente
     Servicio -> Candado : Liberar()
   else stock disponible
     Servicio -> Repos : await ActualizarEstadoAsync(Confirmada, Compra)
-    Repos -> MySQL : UPDATE + INSERT actividad
+    Repos -> MySQL : SELECT ... FOR UPDATE + número de comprobante\n+ UPDATE reserva + INSERT actividad\n(una transacción)
+    Servicio -> Repos : await BuscarAsync(id)
+    note right of Servicio : vuelve a leer la fila para tomar\nlo guardado (precio, fecha, número)
     Servicio -> Candado : Liberar()
-    Servicio -> Comprobantes : await GenerarAsync(lectura, precio)
-    note right : comprobantes/<usuario>/<id>.txt\n(fuera del candado; si falla se registra)
+    Servicio -> Comprobantes : await GenerarAsync(datosDeComprobante)
+    note right : comprobantes/<usuario>/<usuario> - <modelo> - NNN.txt\n(fuera del candado; si falla se registra y\nse recupera en el próximo arranque)
   else sin stock
     Servicio -> Repos : await ActualizarEstadoAsync(Rechazada)
+    Repos -> MySQL : UPDATE reserva (sin actividad)
     Servicio -> Candado : Liberar()
   end
 else el usuario la cancela antes
