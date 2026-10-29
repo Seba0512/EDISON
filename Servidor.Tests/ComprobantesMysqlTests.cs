@@ -20,7 +20,8 @@ internal static class ComprobantesMysqlTests
 
     public static async Task<int> Ejecutar(string[] args)
     {
-        if (Environment.GetEnvironmentVariable("H04_AISLADO") != "SI") throw new Exception("Ejecute Probar-Docker.ps1 -Comprobantes");
+        if (Environment.GetEnvironmentVariable("H04_AISLADO") != "SI")
+            throw new Exception("Configure H04_AISLADO=SI, H04_MYSQL y H04_DIRECTORIO para las pruebas aisladas de MySQL");
         switch (args[0])
         {
             case "--comprobantes-legacy": await SembrarAnterior(); break;

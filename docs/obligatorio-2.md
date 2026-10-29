@@ -102,7 +102,7 @@ y terminar el cierre de clientes y resoluciones dentro de sus límites. Un error
 después de crearla la conserva, aunque todavía no se hayan aceptado clientes. Un error anterior a
 su creación no agrega una marca; una marca previa se mantiene. Esto permite reintentar sin
 reconstruirla manualmente, una vez resuelto el fallo técnico. Con `false` se mantiene la política
-de conservación. Ver [estados y verificación de la recuperación](recuperacion-cierre-inseguro.md).
+de conservación.
 
 ### 3.2 Configuración y persistencia
 
@@ -218,10 +218,6 @@ finalizó sin errores ni advertencias. Las pruebas usaron datos y contenedores a
 El 25/10/2026, después de esa verificación, se reescribió en `ResolutorDeReservas` la limpieza de
 las esperas terminadas, reemplazando `ContinueWith` por `await`. Ese cambio se revisó por lectura
 y no cuenta con una nueva corrida completa de la batería.
-
-El script `Servidor.Tests/Probar-Docker.ps1` se ejecuta con PowerShell 7 (`pwsh`). Con Windows
-PowerShell 5.1 se interrumpe en el primer mensaje que una prueba escribe a propósito en la salida
-de errores, porque esa versión lo trata como un error del comando.
 
 Estas pruebas cubren los cambios descritos. No equivalen a una regresión exhaustiva de todo el
 sistema. No se simularon averías físicas, un disco físicamente lleno ni la pérdida de respuesta de

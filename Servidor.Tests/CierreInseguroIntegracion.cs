@@ -3,7 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using Common;
 
-// Cliente de prueba con el protocolo real. Solo lo habilita el script con su MySQL y carpetas propios.
+// Cliente de prueba con el protocolo real. Requiere un servidor de pruebas aislado.
 internal static class CierreInseguroIntegracion
 {
     private const string Autor = "cierresautor";
@@ -14,7 +14,7 @@ internal static class CierreInseguroIntegracion
     public static async Task<int> Ejecutar(string[] args)
     {
         if (Environment.GetEnvironmentVariable("H04_AISLADO") != "SI")
-            throw new Exception("Ejecute Probar-Docker.ps1 -Recuperacion con recursos aislados");
+            throw new Exception("Esta prueba requiere un servidor aislado y H04_AISLADO=SI");
         int puerto = int.Parse(args[1]);
         if (args[0] == "--recuperacion-cliente-real")
         {

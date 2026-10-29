@@ -188,8 +188,7 @@ siguiente arranque repite la limpieza. No hay una transacción conjunta entre My
 Un fallo o cancelación durante la inicialización, después de crear la marca, también la conserva;
 si ocurre antes de crearla, no se crea una nueva. El valor predeterminado de borrado sigue siendo `true`.
 
-La [recuperación tras un cierre inseguro](docs/recuperacion-cierre-inseguro.md) describe los estados, pruebas y límites. La
-prueba aislada se ejecuta con `pwsh -File Servidor.Tests/Probar-Docker.ps1 -Recuperacion`.
+Las pruebas locales se ejecutan con `dotnet run --project Servidor.Tests -c Release`.
 
 ## Documentación
 
