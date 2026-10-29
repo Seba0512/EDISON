@@ -38,6 +38,7 @@ services:
       DIRECTORIO_IMAGENES: /app/imagenes
       DIRECTORIO_COMPROBANTES: /app/comprobantes
       PLAZO_RESERVA_SEGUNDOS: ${PLAZO_RESERVA_SEGUNDOS:-30}
+      BORRAR_DATOS_TRAS_CIERRE_INSEGURO: ${BORRAR_DATOS_TRAS_CIERRE_INSEGURO:-true}
       TZ: America/Montevideo
     depends_on:
       mysql:
