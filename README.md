@@ -2,7 +2,7 @@
 
 Trabajo de Programación de Redes de la Universidad ORT Uruguay (2026). Edison permite registrar
 usuarios, gestionar modelos de vehículos y realizar reservas. Incluye una aplicación Servidor y
-una aplicación Cliente; las reservas aprobadas generan un comprobante.
+una aplicación Cliente. Las reservas aprobadas generan un comprobante.
 
 ## Estructura de la solución
 

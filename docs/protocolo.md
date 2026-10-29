@@ -3,9 +3,9 @@
 Este es el protocolo vigente en la entrega 2. Respecto de la entrega 1, la trama es la misma. Lo que
 cambió:
 
-- la forma de transferir imágenes (CMD 15 y 16), por la devolución de los docentes;
-- los límites, que pasaron a ser constantes del protocolo;
-- el manejo de las fallas de la base de datos.
+- La forma de transferir imágenes (CMD 15 y 16), por la devolución de los docentes.
+- Los límites, que pasaron a ser constantes del protocolo.
+- El manejo de las fallas de la base de datos.
 
 Todo el código del protocolo está en `Common/` y lo comparten cliente y servidor:
 
@@ -73,8 +73,8 @@ El DATOS de toda respuesta empieza con dos caracteres de estado:
 
 | Estado | Significado | Qué pasa con la conexión |
 |---|---|---|
-| `OK` | La operación salió bien; sigue el resultado | Sigue |
-| `ER` | Pedido rechazado: regla de negocio, datos inválidos, falla de disco o base no disponible; sigue el mensaje para el usuario | Sigue: el cliente muestra el mensaje y vuelve al menú |
+| `OK` | La operación salió bien. Sigue el resultado | Sigue |
+| `ER` | Pedido rechazado: regla de negocio, datos inválidos, falla de disco o base no disponible. Sigue el mensaje para el usuario | Sigue: el cliente muestra el mensaje y vuelve al menú |
 | `IN` | Error interno inesperado (un bug) | El servidor la cierra después de enviarla |
 
 ## Comandos
@@ -154,7 +154,7 @@ Cliente                                                       Servidor
 ```
 
 - Mismo mecanismo que CMD 16: el servidor abre el archivo de su carpeta de comprobantes y lo
-  envía por partes; el cliente lo recibe en un `.tmp` y lo mueve a su carpeta de descargas. Solo
+  envía por partes. El cliente lo recibe en un `.tmp` y lo mueve a su carpeta de descargas. Solo
   se acepta la extensión `.txt`.
 - La respuesta es `ER` si la reserva no existe, no es del usuario, nunca se aprobó (pendiente o
   rechazada) o el archivo todavía no está en disco porque su escritura falló y queda pendiente de
@@ -166,8 +166,8 @@ Cliente                                                       Servidor
 |---|---|---|
 | DATOS mal formado (campos, números, fechas, UTF-8) | `Mensajes` / `TextoUtf8` → `ProtocoloException` | `ER`, la sesión sigue: la trama ya se consumió entera |
 | Regla de negocio violada | Dominio → `DominioException` | `ER`, la sesión sigue |
-| Falla del disco del servidor | `ImagenesEnDisco` → `AlmacenDeImagenesException` | `ER` con un mensaje para el usuario; el detalle técnico queda en la consola del servidor |
-| Comprobante aprobado pero todavía sin archivo en disco | `ComprobantesEnDisco` → `ComprobanteNoDisponibleException` | `ER` con un mensaje para el usuario; se regenera al reiniciar el servidor |
+| Falla del disco del servidor | `ImagenesEnDisco` → `AlmacenDeImagenesException` | `ER` con un mensaje para el usuario. El detalle técnico queda en la consola del servidor |
+| Comprobante aprobado pero todavía sin archivo en disco | `ComprobantesEnDisco` → `ComprobanteNoDisponibleException` | `ER` con un mensaje para el usuario. Se regenera al reiniciar el servidor |
 | MySQL no disponible o rechaza la operación | Repositorios → `DbException` | `ER` "No se pudo acceder a los datos del sistema…", la sesión sigue |
 | Respuesta mayor a 1 MiB (por ejemplo, una búsqueda enorme) | `CodecDeTramas.EscribirAsync`, antes de escribir | `ER` "refine la búsqueda", la sesión sigue |
 | Excepción inesperada | `SesionDeCliente` | `IN` y cierre de la conexión |

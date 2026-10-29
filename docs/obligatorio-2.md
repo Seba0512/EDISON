@@ -20,7 +20,7 @@ conserva las funcionalidades de la primera parte y agrega las mejoras solicitada
 | Requerimiento | Qué se incorporó |
 |---|---|
 | Sustituir Threads por Tasks con `async`/`await` | La comunicación, las consultas y la espera de las reservas se realizan de forma asíncrona. |
-| Ejecutar Servidor y Cliente con Docker | Cada aplicación tiene su Dockerfile; las imágenes y los comprobantes quedan accesibles desde el equipo. |
+| Ejecutar Servidor y Cliente con Docker | Cada aplicación tiene su Dockerfile. Las imágenes y los comprobantes quedan accesibles desde el equipo. |
 | Guardar la información en MySQL | Se conservan usuarios, modelos, reservas e historial después de reiniciar. Las imágenes se guardan como archivos. |
 | Corregir las observaciones de la primera entrega | Se revisaron los bucles, la configuración y la transferencia de imágenes. |
 | Cancelar la espera de una reserva y generar comprobantes | Cancelar una reserva pendiente interrumpe su espera mediante `CancellationToken`. Cada aprobación genera un archivo de comprobante. |
@@ -76,7 +76,7 @@ token y no un temporizador, los reintentos de conexión con MySQL al arrancar y 
 una falla al aceptar conexiones. En ningún caso se usa como mecanismo de sincronización.
 
 Al cerrar, el servidor deja de recibir clientes y espera las operaciones que ya estaban en curso,
-con límites para evitar un cierre indefinido. En Docker se detiene con `docker stop`; en una
+con límites para evitar un cierre indefinido. En Docker se detiene con `docker stop`. En una
 consola local puede utilizarse la orden `salir`.
 
 El cierre es seguro cuando el servidor completa esa secuencia: por la orden `salir`, por Ctrl+C o
@@ -110,7 +110,7 @@ cliente y los comprobantes las muestran en hora local. En Docker se utiliza la z
 ### 3.3 Imágenes de los modelos
 
 Las imágenes permanecen como archivos y se conservan al reiniciar, igual que los modelos. Solo el
-nombre vacío representa un modelo sin imagen; si debería tener una imagen y no se puede acceder
+nombre vacío representa un modelo sin imagen. Si debería tener una imagen y no se puede acceder
 a ella, la baja se rechaza.
 
 Para eliminar un modelo, primero se aparta su imagen de forma recuperable y después se confirma la
@@ -127,8 +127,8 @@ que no correspondan a ningún modelo. La base y los archivos deben respaldarse j
 ### 3.4 Reservas y comprobantes
 
 Cada reserva pendiente tiene una espera cancelable. Al cancelarla, primero se guarda el nuevo
-estado y luego se interrumpe esa espera. Si el servidor se apaga, la reserva permanece pendiente;
-al volver a iniciar, se retoma con el tiempo restante. Si su plazo ya venció, se resuelve al arrancar.
+estado y luego se interrumpe esa espera. Si el servidor se apaga, la reserva permanece pendiente.
+Al volver a iniciar, se retoma con el tiempo restante. Si su plazo ya venció, se resuelve al arrancar.
 
 Cuando una reserva se aprueba, se conservan el comprador, el nombre del modelo, el precio aprobado
 y las fechas. Después se genera un comprobante TXT con esos datos y el identificador de la reserva.
@@ -150,29 +150,29 @@ continúa. Los números de más de tres dígitos se muestran completos.
 
 El número se guarda junto con la aprobación para evitar duplicados y se conserva aunque después
 se cancele la reserva. En ese caso, el siguiente comprobante utiliza el número que sigue: no se
-renumeran los anteriores ni se reutilizan números. El archivo registra que la aprobación ocurrió;
-el estado actual de la reserva se consulta en **Mis reservas**.
+renumeran los anteriores ni se reutilizan números. El archivo registra que la aprobación ocurrió.
+El estado actual de la reserva se consulta en **Mis reservas**.
 
 Cambiar el precio o eliminar el modelo no altera los datos del comprobante. Las reservas rechazadas
 o canceladas antes de aprobarse no generan un comprobante ni una compra en el historial.
 
 Desde el cliente, la opción **Descargar comprobante** pide el archivo de una reserva propia que se
 haya aprobado, mediante el comando 23 del protocolo. El servidor lo lee de su carpeta de
-comprobantes y lo envía por partes, igual que una imagen; el cliente lo guarda en su carpeta de
+comprobantes y lo envía por partes, igual que una imagen. El cliente lo guarda en su carpeta de
 descargas. El comprobante sigue guardado en el servidor, en la carpeta accesible desde el equipo.
 Si todavía no se pudo escribir, la descarga se rechaza con un mensaje y se reintenta al reiniciar.
 
 Cada usuario tiene su carpeta de comprobantes. Los nombres problemáticos se adaptan para poder
-guardarlos en Windows y Linux; si son demasiado largos, se acortan y se agrega el identificador
+guardarlos en Windows y Linux. Si son demasiado largos, se acortan y se agrega el identificador
 para distinguirlos. Los comprobantes antiguos conservan sus nombres originales con identificador.
 
 Si falla la escritura, la reserva sigue aprobada. Al iniciar, el servidor intenta recuperar los
 comprobantes faltantes con los datos originales, sin repetir la compra ni cambiar el stock.
 También puede recuperar el de una aprobación cancelada posteriormente. Los archivos existentes
-se conservan; si su contenido difiere del esperado, se informa para revisarlo.
+se conservan. Si su contenido difiere del esperado, se informa para revisarlo.
 
 No se inventan datos para reservas antiguas que no tengan suficiente información histórica.
-La recuperación tiene un tiempo limitado de cinco segundos; si no alcanza o el almacenamiento
+La recuperación tiene un tiempo limitado de cinco segundos. Si no alcanza o el almacenamiento
 sigue fallando, queda informada y se vuelve a intentar en el siguiente arranque.
 
 ### 3.5 Actualización de la base de datos
@@ -209,7 +209,7 @@ El script `Servidor.Tests/Probar-Docker.ps1` se ejecuta con PowerShell 7 (`pwsh`
 PowerShell 5.1 se interrumpe en el primer mensaje que una prueba escribe a propósito en la salida
 de errores, porque esa versión lo trata como un error del comando.
 
-Estas pruebas cubren los cambios descritos; no equivalen a una regresión exhaustiva de todo el
+Estas pruebas cubren los cambios descritos. No equivalen a una regresión exhaustiva de todo el
 sistema. No se simularon averías físicas, un disco físicamente lleno ni la pérdida de respuesta de
 la base justo al confirmar una operación.
 
@@ -277,7 +277,7 @@ docker run -d --name edison-manual-mysql --network edison-manual-red --network-a
   mysql:8.4
 ```
 
-Esperar a que MySQL termine de iniciar. El siguiente comando debe finalizar sin errores; si aún
+Esperar a que MySQL termine de iniciar. El siguiente comando debe finalizar sin errores. Si aún
 está iniciando, esperar unos segundos y repetirlo antes de continuar:
 
 ```powershell
@@ -328,7 +328,7 @@ eliminar un contenedor no elimina sus datos guardados allí. Un volumen tampoco 
 
 ## 5. Supuestos y decisiones de uso
 
-- Se utiliza una sola instancia del servidor; la coordinación de operaciones está pensada para ese caso.
+- Se utiliza una sola instancia del servidor. La coordinación de operaciones está pensada para ese caso.
 - Las reservas pendientes se retoman después de un reinicio. Cancelar una reserva confirmada libera
   la unidad y conserva su comprobante y número.
 - Los nombres de usuario tienen entre 3 y 20 caracteres y aceptan letras, números, espacios,
@@ -345,7 +345,7 @@ eliminar un contenedor no elimina sus datos guardados allí. Un volumen tampoco 
   sea `false`.
 - Un mismo usuario puede tener sesión iniciada desde varios clientes a la vez. Cada conexión admite
   una sola sesión y el candado global serializa las operaciones, así que no se bloquea el segundo
-  inicio de sesión; el servidor identifica cada acción por número de conexión y usuario.
+  inicio de sesión. El servidor identifica cada acción por número de conexión y usuario.
 - Los contenedores ejecutan las aplicaciones con el usuario por defecto de la imagen del SDK, que
   es root. Agregar un usuario sin privilegios exigiría alinear permisos con las carpetas montadas
   desde el equipo en Windows y Linux, y quedó fuera del alcance de esta entrega.
