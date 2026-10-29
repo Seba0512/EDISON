@@ -46,4 +46,10 @@ public static class EstadosDeReserva
     {
         return estado is Pendiente or Confirmada;
     }
+
+    // Solo una reserva aprobada tiene comprobante; una cancelada pudo aprobarse antes y conservarlo.
+    public static bool PuedeTenerComprobante(string estado)
+    {
+        return estado is Confirmada or Cancelada;
+    }
 }

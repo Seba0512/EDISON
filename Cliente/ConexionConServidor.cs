@@ -99,16 +99,24 @@ internal sealed class ConexionConServidor : IAsyncDisposable
         return (await RecibirRespuestaAsync(Comandos.SubirImagen)).ContenidoComoTexto();
     }
 
+    public Task<string> DescargarImagenAsync(string nombreModelo)
+        => DescargarArchivoAsync(Comandos.DescargarImagen, nombreModelo, TipoDeDescarga.Imagen);
+
+    // El comprobante sigue guardado en el servidor: esto trae una copia a la carpeta de descargas.
+    public Task<string> DescargarComprobanteAsync(Guid idReserva)
+        => DescargarArchivoAsync(
+            Comandos.DescargarComprobante, FormatoDeCampos.De(idReserva), TipoDeDescarga.Comprobante);
+
     // El OK anuncia nombre y largo, y las partes llegan a continuación: cada una se escribe
-    // directo al archivo temporal, sin juntar la imagen entera en memoria.
-    public async Task<string> DescargarImagenAsync(string nombreModelo)
+    // directo al archivo temporal, sin juntar el archivo entero en memoria.
+    private async Task<string> DescargarArchivoAsync(int comando, string mensaje, TipoDeDescarga tipo)
     {
         string rutaTemporal =
             Path.Combine(_downloadsDirectory, $"{Guid.NewGuid():N}{SufijoTemporal}");
         try
         {
-            ArchivoAnunciado imagen = await RecibirImagenAsync(nombreModelo, rutaTemporal);
-            return MoverADescargas(rutaTemporal, imagen);
+            ArchivoAnunciado archivo = await RecibirArchivoAsync(comando, mensaje, tipo, rutaTemporal);
+            return MoverADescargas(rutaTemporal, archivo, tipo);
         }
         finally
         {
@@ -160,28 +168,32 @@ internal sealed class ConexionConServidor : IAsyncDisposable
         }
     }
 
-    // El archivo local se crea antes de pedir la imagen: si falla, todavía no viajó nada por la
+    // El archivo local se crea antes de pedir el archivo: si falla, todavía no viajó nada por la
     // red. Si falla a mitad, Recibir igual consume las partes y la conexión queda sana.
-    private async Task<ArchivoAnunciado> RecibirImagenAsync(string nombreModelo, string rutaTemporal)
+    private async Task<ArchivoAnunciado> RecibirArchivoAsync(
+        int comando, string mensaje, TipoDeDescarga tipo, string rutaTemporal)
     {
-        await using FileStream destino = CrearArchivoLocal(rutaTemporal);
-        string anuncio = await EnviarAsync(Comandos.DescargarImagen, nombreModelo);
+        await using FileStream destino = CrearArchivoLocal(rutaTemporal, tipo);
+        string anuncio = await EnviarAsync(comando, mensaje);
         ArchivoAnunciado anunciado = Mensajes.AArchivoAnunciado(anuncio);
         // El nombre se valida con el anuncio, antes de recibir: si no sirve, no se baja ningún byte.
-        ArchivoAnunciado imagen = anunciado with { Nombre = NombreDeDescargaSeguro.Crear(anunciado.Nombre) };
+        ArchivoAnunciado archivo = anunciado with
+        {
+            Nombre = NombreDeDescargaSeguro.Crear(anunciado.Nombre, tipo)
+        };
         try
         {
-            await _archivos.RecibirAsync(destino, imagen.Largo);
+            await _archivos.RecibirAsync(destino, archivo.Largo);
         }
         catch (ArchivoLocalException)
         {
-            throw NoSePudoGuardar();
+            throw NoSePudoGuardar(tipo);
         }
 
-        return imagen;
+        return archivo;
     }
 
-    private FileStream CrearArchivoLocal(string ruta)
+    private FileStream CrearArchivoLocal(string ruta, TipoDeDescarga tipo)
     {
         try
         {
@@ -191,30 +203,30 @@ internal sealed class ConexionConServidor : IAsyncDisposable
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
-            throw NoSePudoGuardar();
+            throw NoSePudoGuardar(tipo);
         }
     }
 
-    // Se recibe a un .tmp y recién completo se mueve, para no dejar una imagen a medias.
-    private string MoverADescargas(string rutaTemporal, ArchivoAnunciado imagen)
+    // Se recibe a un .tmp y recién completo se mueve, para no dejar un archivo a medias.
+    private string MoverADescargas(string rutaTemporal, ArchivoAnunciado archivo, TipoDeDescarga tipo)
     {
-        string rutaDestino = Path.Combine(_downloadsDirectory, imagen.Nombre);
+        string rutaDestino = Path.Combine(_downloadsDirectory, archivo.Nombre);
         try
         {
             File.Move(rutaTemporal, rutaDestino, overwrite: true);
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
-            throw NoSePudoGuardar();
+            throw NoSePudoGuardar(tipo);
         }
 
-        return $"Imagen guardada en '{rutaDestino}' ({imagen.Largo} bytes)";
+        return $"{tipo.Guardado} en '{rutaDestino}' ({archivo.Largo} bytes)";
     }
 
-    private OperacionRechazadaException NoSePudoGuardar()
+    private OperacionRechazadaException NoSePudoGuardar(TipoDeDescarga tipo)
     {
         return new OperacionRechazadaException(
-            $"No se pudo guardar la imagen en '{_downloadsDirectory}'. Verifique que la carpeta " +
+            $"No se pudo guardar {tipo.ConArticulo} en '{_downloadsDirectory}'. Verifique que la carpeta " +
             "tenga permisos de escritura y que el archivo no esté abierto en otro programa.");
     }
 
@@ -283,13 +295,26 @@ internal sealed class ConexionConServidor : IAsyncDisposable
     }
 }
 
-// El nombre de la imagen lo anuncia el servidor: acá se convierte en un nombre de archivo que
+// Qué se descarga: las extensiones que se aceptan del servidor, el prefijo del nombre de respaldo
+// cuando el anunciado no sirve, y los textos de los mensajes al usuario.
+internal sealed record TipoDeDescarga(
+    string Guardado, string ConArticulo, string PrefijoNombreConHash, IReadOnlySet<string> ExtensionesPermitidas)
+{
+    public static readonly TipoDeDescarga Imagen = new(
+        "Imagen guardada", "la imagen", "modelo-",
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg" });
+
+    public static readonly TipoDeDescarga Comprobante = new(
+        "Comprobante guardado", "el comprobante", "comprobante-",
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".txt" });
+}
+
+// El nombre del archivo lo anuncia el servidor: acá se convierte en un nombre de archivo que
 // no pueda escaparse del directorio de descargas ni chocar con las reglas de Windows.
 internal static class NombreDeDescargaSeguro
 {
     private const int LargoMaximoComponenteWindows = 255;
     private const string SufijoTemporal = ".tmp";
-    private const string PrefijoNombreConHash = "modelo-";
 
     private static readonly HashSet<char> CaracteresInvalidos =
         new("<>:\"/\\|?*".Concat(Enumerable.Range(0, 32).Select(valor => (char)valor)));
@@ -302,35 +327,32 @@ internal static class NombreDeDescargaSeguro
         "COM¹", "COM²", "COM³", "LPT¹", "LPT²", "LPT³"
     };
 
-    private static readonly HashSet<string> ExtensionesPermitidas =
-        new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg" };
-
-    public static string Crear(string nombreSugerido)
+    public static string Crear(string nombreSugerido, TipoDeDescarga tipo)
     {
-        (string nombreLogico, string extension) = Separar(nombreSugerido);
+        (string nombreLogico, string extension) = Separar(nombreSugerido, tipo);
         int largoMaximoNombre = LargoMaximoComponenteWindows - extension.Length - SufijoTemporal.Length;
         string nombreFisico = CodificarConEscape(nombreLogico);
         if (nombreFisico.Length > largoMaximoNombre)
-            nombreFisico = CrearNombreConHash(nombreLogico);
+            nombreFisico = CrearNombreConHash(nombreLogico, tipo);
 
         if (nombreFisico.Length > largoMaximoNombre)
-            throw new ProtocoloException("El nombre de imagen anunciado es demasiado largo");
+            throw new ProtocoloException("El nombre de archivo anunciado es demasiado largo");
 
         return nombreFisico + extension;
     }
 
-    private static (string NombreLogico, string Extension) Separar(string nombreSugerido)
+    private static (string NombreLogico, string Extension) Separar(string nombreSugerido, TipoDeDescarga tipo)
     {
         int inicioExtension = nombreSugerido.LastIndexOf('.');
         if (inicioExtension <= 0)
-            throw new ProtocoloException("La imagen anunciada no tiene una extensión válida");
+            throw new ProtocoloException("El archivo anunciado no tiene una extensión válida");
 
         string nombreLogico = nombreSugerido[..inicioExtension];
         string extension = nombreSugerido[inicioExtension..];
-        if (!ExtensionesPermitidas.Contains(extension))
+        if (!tipo.ExtensionesPermitidas.Contains(extension))
         {
             throw new ProtocoloException(
-                $"La extensión de imagen anunciada '{extension}' no está permitida");
+                $"La extensión anunciada '{extension}' no está permitida para {tipo.ConArticulo}");
         }
 
         return (nombreLogico, extension);
@@ -354,10 +376,10 @@ internal static class NombreDeDescargaSeguro
         return resultado.ToString();
     }
 
-    private static string CrearNombreConHash(string nombreLogico)
+    private static string CrearNombreConHash(string nombreLogico, TipoDeDescarga tipo)
     {
         byte[] hash = SHA256.HashData(TextoUtf8.Codificar(nombreLogico));
-        return PrefijoNombreConHash + Convert.ToHexString(hash).ToLowerInvariant();
+        return tipo.PrefijoNombreConHash + Convert.ToHexString(hash).ToLowerInvariant();
     }
 
     private static bool EsReservado(string nombre)

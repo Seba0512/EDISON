@@ -494,7 +494,7 @@ internal sealed class Canal : IAsyncDisposable
         _cliente = cliente;
         _servidor = servidor;
         _stream = new NetworkStream(cliente, ownsSocket: false);
-        EjecutorDeComandos ejecutor = new(null!, e.Servicio, e.ServicioReservas, e.Imagenes);
+        EjecutorDeComandos ejecutor = new(null!, e.Servicio, e.ServicioReservas, e.Imagenes, null!);
         SesionDeCliente sesion = new(servidor, 1, _codec, ejecutor) { UsuarioAutenticado = e.Usuario };
         _atencion = sesion.AtenderAsync(_cierre.Token);
     }

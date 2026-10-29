@@ -97,6 +97,7 @@ respuesta es `ER`.
 | 20 | Solicitar reserva | `nombreModelo` | `Reserva <id> creada, pendiente de aprobación` |
 | 21 | Cancelar reserva | `idReserva` | Mensaje de confirmación |
 | 22 | Mis reservas | vacío | Lista: `id#modelo#estado#creacion#ultimaActualizacion` |
+| 23 | Descargar comprobante | `idReserva` | `nombreArchivo#largo`, y después las partes |
 | 30 | Historial | vacío | Lista: `tipo#detalle#fechaHora` |
 
 Los comandos sin parámetros (03, 22 y 30) exigen DATOS vacío: si llega contenido, el servidor
@@ -104,7 +105,7 @@ responde `ER` y la conexión sigue, porque la trama ya se consumió entera.
 
 Los estados de reserva viajan como texto: `Pendiente`, `Confirmada`, `Rechazada` o `Cancelada`.
 
-## Transferencia de imágenes por partes (CMD 15 y 16)
+## Transferencia de archivos por partes (CMD 15, 16 y 23)
 
 En la entrega 1, la imagen viajaba entera dentro de DATOS: se cargaba completa en memoria y obligaba
 a un `maxPayloadBytes` de más de 10 MB. Por la devolución, ahora el archivo **no viaja en DATOS**. La
@@ -142,6 +143,22 @@ Cliente                                          Servidor
 - El cliente valida el nombre anunciado (extensión permitida, sin rutas, nombres reservados de
   Windows), recibe en un `.tmp` y recién al completar lo mueve a la carpeta de descargas.
 - Si el modelo no tiene imagen, la respuesta es `ER` y no se envían partes.
+
+### CMD 23: descarga del comprobante
+
+```
+Cliente                                                       Servidor
+   | CMD 23  "3f2a...-...-..."  ---------------------------->  |  reserva propia y aprobada alguna vez
+   | <---------  CMD 23  OK "Juancito - Model Y - 001.txt#231" |
+   | <---------  partes crudas (231 bytes)                     |
+```
+
+- Mismo mecanismo que CMD 16: el servidor abre el archivo de su carpeta de comprobantes y lo
+  envía por partes; el cliente lo recibe en un `.tmp` y lo mueve a su carpeta de descargas. Solo
+  se acepta la extensión `.txt`.
+- La respuesta es `ER` si la reserva no existe, no es del usuario, nunca se aprobó (pendiente o
+  rechazada) o el archivo todavía no está en disco porque su escritura falló y queda pendiente de
+  recuperación. El comprobante no se borra del servidor al descargarlo.
 
 ## Manejo de errores
 

@@ -162,6 +162,30 @@ public class ServicioDeReservas
         }
     }
 
+    // Solo el dueño puede pedir el comprobante, y solo existe si la reserva se aprobó alguna vez: una
+    // cancelada después de aprobarse lo conserva. El archivo lo resuelve la capa de arriba.
+    public async Task<DatosDeComprobante> ConsultarComprobanteAsync(Guid idReserva, Usuario solicitante)
+    {
+        await _candado.TomarAsync();
+        try
+        {
+            Reserva reserva = await _reservas.BuscarAsync(idReserva)
+                ?? throw new DominioException($"No existe la reserva {idReserva}");
+            if (!reserva.FueHechaPor(solicitante.NombreUsuario))
+            {
+                throw new DominioException("Solo se puede descargar el comprobante de las reservas propias");
+            }
+
+            return reserva.TomarDatosDeComprobante()
+                ?? throw new DominioException(
+                    $"La reserva {idReserva} no tiene comprobante: solo las reservas aprobadas lo generan");
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
     public async Task<IReadOnlyList<LecturaDeReserva>> ConsultarReservasDeAsync(Usuario usuario)
     {
         await _candado.TomarAsync();

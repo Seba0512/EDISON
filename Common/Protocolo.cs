@@ -20,6 +20,7 @@ public static class Comandos
     public const int SolicitarReserva = 20;
     public const int CancelarReserva = 21;
     public const int ConsultarMisReservas = 22;
+    public const int DescargarComprobante = 23;
 
     public const int ConsultarHistorial = 30;
 }
