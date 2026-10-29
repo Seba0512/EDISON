@@ -1,7 +1,7 @@
-param([switch]$Comprobantes)
+param([switch]$Comprobantes, [switch]$Recuperacion, [string]$ServidorReferencia)
 $ErrorActionPreference = 'Stop'
 $raiz = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$nombrePrueba = if ($Comprobantes) { 'edison-comprobantes-' } else { 'edison-h04-' }
+$nombrePrueba = if ($Recuperacion) { 'edison-recuperacion-' } elseif ($Comprobantes) { 'edison-comprobantes-' } else { 'edison-h04-' }
 $prefijo = $nombrePrueba + [Guid]::NewGuid().ToString('N').Substring(0, 12)
 $mysql = $prefijo + '-mysql'
 $servidor = $prefijo + '-servidor'
@@ -41,7 +41,7 @@ function MigrarMysql([string]$Archivo) {
     }
 }
 function CrearMysql {
-    $null = DockerExigir -Argumentos @('run', '-d', '--name', $mysql, '--label', "auditoria=$prefijo", '--network', $prefijo,
+    $null = DockerExigir -Argumentos @('run', '-d', '--name', $mysql, '--label', "prueba=$prefijo", '--network', $prefijo,
         '--network-alias', 'mysql', '-p', '127.0.0.1::3306', '-e', 'MYSQL_ROOT_PASSWORD=h04_solo_pruebas', '-e', 'MYSQL_DATABASE=edison',
         '--mount', "type=volume,source=$mysql,target=/var/lib/mysql", '--mount',
         ('type=bind,source=' + $initDePrueba + ',target=/docker-entrypoint-initdb.d/init.sql,readonly'), 'mysql:8.4')
@@ -58,7 +58,7 @@ function CrearMysql {
     $env:H04_MYSQL = "Server=127.0.0.1;Port=$puerto;Database=edison;User=root;Password=h04_solo_pruebas;CharSet=utf8mb4;ConnectionTimeout=5;DefaultCommandTimeout=10"
 }
 function CrearServidor {
-    $null = DockerExigir -Argumentos @('run', '-d', '--name', $servidor, '--label', "auditoria=$prefijo", '--network', $prefijo,
+    $null = DockerExigir -Argumentos @('run', '-d', '--name', $servidor, '--label', "prueba=$prefijo", '--network', $prefijo,
         '-p', '127.0.0.1::8080', '-e', 'MYSQL_CADENA_CONEXION=Server=mysql;Database=edison;User=root;Password=h04_solo_pruebas',
         '-e', 'PLAZO_RESERVA_SEGUNDOS=86400', '--mount', "type=bind,source=$imagenes,target=/app/imagenes",
         '--mount', "type=bind,source=$directorioComprobantes,target=/app/comprobantes", $imagen)
@@ -92,7 +92,7 @@ function VerificarServidor {
     }
 }
 function QuitarPropio([string]$Nombre) {
-    $etiqueta = DockerExigir -Argumentos @('inspect', '--format', '{{index .Config.Labels "auditoria"}}', $Nombre)
+    $etiqueta = DockerExigir -Argumentos @('inspect', '--format', '{{index .Config.Labels "prueba"}}', $Nombre)
     if ($etiqueta -ne $prefijo) { throw 'Se impidió quitar un contenedor ajeno a esta ejecución' }
     $null = DockerExigir -Argumentos @('rm', '-f', $Nombre)
 }
@@ -108,9 +108,9 @@ try {
     DotnetExigir -Argumentos @('build', '-c', 'Release')
     DotnetExigir -Argumentos @('publish', 'Servidor.Tests/Servidor.Tests.csproj', '-c', 'Release', '-o', $publicado)
     DotnetExigir -Argumentos @((Join-Path $publicado 'Servidor.Tests.dll'))
-    $null = DockerExigir -Argumentos @('network', 'create', '--label', "auditoria=$prefijo", $prefijo)
+    $null = DockerExigir -Argumentos @('network', 'create', '--label', "prueba=$prefijo", $prefijo)
     $redCreada = $true
-    $null = DockerExigir -Argumentos @('volume', 'create', '--label', "auditoria=$prefijo", $mysql)
+    $null = DockerExigir -Argumentos @('volume', 'create', '--label', "prueba=$prefijo", $mysql)
     $volumenCreado = $true
     if ($Comprobantes) {
         # Esquema anterior con datos persistidos: init.sql no se ejecuta otra vez al recrear el volumen.
@@ -136,25 +136,31 @@ try {
     DockerExigir -Argumentos @('build', '-f', 'Servidor/Dockerfile', '-t', $imagen, '.')
     $imagenCreada = $true
 
+    if ($Recuperacion) {
+        . (Join-Path $PSScriptRoot 'Probar-Recuperacion.ps1')
+        ProbarRecuperacion
+        return
+    }
+
     # Mismo ejecutable en Linux nativo y sobre el filesystem del bind mount.
-    DockerExigir -Argumentos @('run', '--rm', '--label', "auditoria=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
+    DockerExigir -Argumentos @('run', '--rm', '--label', "prueba=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
         '--mount', "type=bind,source=$publicado,target=/pruebas,readonly", $imagen, '/pruebas/Servidor.Tests.dll')
-    DockerExigir -Argumentos @('run', '--rm', '--label', "auditoria=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
+    DockerExigir -Argumentos @('run', '--rm', '--label', "prueba=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
         '--mount', "type=bind,source=$publicado,target=/pruebas,readonly", '--mount', "type=bind,source=$trabajo,target=/trabajo",
         '-w', '/trabajo', $imagen, '/pruebas/Servidor.Tests.dll')
 
     foreach ($archivo in @('permiso.jpg', 'descartar.jpg.baja', 'restaurar.jpg.baja')) {
         [IO.File]::WriteAllText((Join-Path $permisos $archivo), 'copia exclusiva de prueba H04')
     }
-    DockerExigir -Argumentos @('run', '--rm', '--label', "auditoria=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
+    DockerExigir -Argumentos @('run', '--rm', '--label', "prueba=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
         '-e', 'H04_AISLADO=SI', '-e', 'H04_DIRECTORIO=/permisos', '--mount', "type=bind,source=$publicado,target=/pruebas,readonly",
         '--mount', "type=bind,source=$permisos,target=/permisos,readonly", $imagen, '/pruebas/Servidor.Tests.dll', '--permisos')
 
     if ($Comprobantes) {
-        DockerExigir -Argumentos @('run', '--rm', '--label', "auditoria=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
+        DockerExigir -Argumentos @('run', '--rm', '--label', "prueba=$prefijo", '--network', 'none', '--entrypoint', 'dotnet',
             '-e', 'H04_AISLADO=SI', '-e', 'H04_DIRECTORIO=/permisos', '--mount', "type=bind,source=$publicado,target=/pruebas,readonly",
             '--mount', "type=bind,source=$permisos,target=/permisos,readonly", $imagen, '/pruebas/Servidor.Tests.dll', '--comprobantes-permisos')
-        DockerExigir -Argumentos @('run', '--rm', '--label', "auditoria=$prefijo", '--network', $prefijo, '--entrypoint', 'dotnet',
+        DockerExigir -Argumentos @('run', '--rm', '--label', "prueba=$prefijo", '--network', $prefijo, '--entrypoint', 'dotnet',
             '-e', 'H04_AISLADO=SI', '-e', 'H04_DIRECTORIO=/precision/imagenes',
             '-e', 'H04_MYSQL=Server=mysql;Database=edison;User=root;Password=h04_solo_pruebas',
             '--mount', "type=bind,source=$publicado,target=/pruebas,readonly", $imagen, '/pruebas/Servidor.Tests.dll', '--comprobantes-precision')
@@ -183,12 +189,12 @@ finally {
         if ($servidorCreado) { QuitarPropio -Nombre $servidor }
         if ($mysqlCreado) { QuitarPropio -Nombre $mysql }
         if ($volumenCreado) {
-            $etiqueta = DockerExigir -Argumentos @('volume', 'inspect', '--format', '{{index .Labels "auditoria"}}', $mysql)
+            $etiqueta = DockerExigir -Argumentos @('volume', 'inspect', '--format', '{{index .Labels "prueba"}}', $mysql)
             if ($etiqueta -ne $prefijo) { throw 'Volumen ajeno a esta prueba' }
             $null = DockerExigir -Argumentos @('volume', 'rm', $mysql)
         }
         if ($redCreada) {
-            $etiqueta = DockerExigir -Argumentos @('network', 'inspect', '--format', '{{index .Labels "auditoria"}}', $prefijo)
+            $etiqueta = DockerExigir -Argumentos @('network', 'inspect', '--format', '{{index .Labels "prueba"}}', $prefijo)
             if ($etiqueta -ne $prefijo) { throw 'Red ajena a esta prueba' }
             $null = DockerExigir -Argumentos @('network', 'rm', $prefijo)
         }

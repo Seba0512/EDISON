@@ -10,13 +10,16 @@ using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
 
 Console.WriteLine($"Validación de archivos y reservas | {RuntimeInformation.OSDescription} | .NET {Environment.Version}");
+if (args.Length > 0 && args[0].StartsWith("--recuperacion-", StringComparison.Ordinal))
+    return await CierreInseguroIntegracion.Ejecutar(args);
 if (args.Length > 0 && args[0].StartsWith("--comprobantes-", StringComparison.Ordinal))
     return await ComprobantesMysqlTests.Ejecutar(args);
 if (args.Length > 0) return await IntegracionMysql.Ejecutar(args);
 int fallidas = 0;
 int aprobadas = 0;
 int omitidas = 0;
-foreach (var prueba in Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(NumeracionComprobantesTests.Casos()))
+foreach (var prueba in Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(NumeracionComprobantesTests.Casos())
+             .Concat(CierreInseguroTests.Casos()))
 {
     if (prueba.SoloWindows && !OperatingSystem.IsWindows())
     {

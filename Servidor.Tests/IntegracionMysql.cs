@@ -65,7 +65,7 @@ internal static class IntegracionMysql
         if (imagen) await File.WriteAllBytesAsync(Path.Combine(Directorio, nombre + ".jpg"), Contenido);
         ServicioDeModelos servicio = Servicio();
         await servicio.AltaDeModeloAsync(new FichaDeModelo(
-            new DatosDeModelo(nombre, "auditoría aislada H04", 100, DateTime.Today.AddDays(10), imagen ? nombre + ".jpg" : ""), 2),
+            new DatosDeModelo(nombre, "prueba aislada H04", 100, DateTime.Today.AddDays(10), imagen ? nombre + ".jpg" : ""), 2),
             new Usuario(Autor, Clave));
         return servicio;
     }
