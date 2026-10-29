@@ -24,6 +24,11 @@ public readonly record struct DetalleDeModelo(
     int UnidadesReservadas,
     string NombreArchivoImagen);
 
+// La imagen no viaja en DATOS: el anuncio dice cuántos bytes van a seguir por el stream.
+public readonly record struct SubidaDeImagen(string NombreModelo, string NombreArchivo, long Largo);
+
+public readonly record struct ArchivoAnunciado(string Nombre, long Largo);
+
 public readonly record struct ReservaListada(
     Guid Id, string NombreModelo, string Estado, DateTime FechaCreacion, DateTime UltimaActualizacion);
 
@@ -40,5 +45,11 @@ public static class EstadosDeReserva
     public static bool SePuedeCancelar(string estado)
     {
         return estado is Pendiente or Confirmada;
+    }
+
+    // Solo una reserva aprobada tiene comprobante; una cancelada pudo aprobarse antes y conservarlo.
+    public static bool PuedeTenerComprobante(string estado)
+    {
+        return estado is Confirmada or Cancelada;
     }
 }

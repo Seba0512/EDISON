@@ -1,102 +1,271 @@
 using Servidor.Dominio.Entidades;
 using Servidor.Dominio.Excepciones;
+using Servidor.Dominio.Repositorios;
 
 namespace Servidor.Dominio.Servicios;
 
 // Ciclo de vida de las reservas: solicitud, resolución diferida y cancelación.
 public class ServicioDeReservas
 {
-    private readonly EstadoEnMemoria _estado;
-    private readonly int _segundosDeAprobacion;
+    private readonly IRepositorioDeReservas _reservas;
+    private readonly IRepositorioDeModelos _modelos;
+    private readonly CandadoGlobal _candado;
+    private readonly IGeneradorDeComprobantes _comprobantes;
+    private readonly ResolutorDeReservas _resolutor;
+    // Toda reserva se resuelve este tiempo después de pedirla. Llega por configuración.
+    private readonly TimeSpan _plazoDeResolucion;
+    private readonly CancellationToken _apagado;
+    private static readonly TimeSpan TiempoDeRecuperacion = TimeSpan.FromSeconds(5);
 
-    public ServicioDeReservas(EstadoEnMemoria estado, int segundosDeAprobacion)
+    public ServicioDeReservas(
+        IRepositorioDeReservas reservas,
+        IRepositorioDeModelos modelos,
+        CandadoGlobal candado,
+        IGeneradorDeComprobantes comprobantes,
+        TimeSpan plazoDeResolucion,
+        CancellationToken apagado)
     {
-        _estado = estado;
-        _segundosDeAprobacion = segundosDeAprobacion;
+        _reservas = reservas;
+        _modelos = modelos;
+        _candado = candado;
+        _comprobantes = comprobantes;
+        _plazoDeResolucion = plazoDeResolucion;
+        _apagado = apagado;
+        _resolutor = new ResolutorDeReservas(ResolverReservaAsync, apagado);
     }
 
-    public Guid SolicitarReserva(string nombreModelo, Usuario solicitante)
+    // Con la base persistente, un reinicio no puede dejar reservas pendientes para siempre: las
+    // que quedaron esperando se reprograman con la demora que les falte, en UTC.
+    public async Task ReprogramarPendientesAsync()
     {
-        Reserva reserva;
-        lock (_estado.Candado)
+        IReadOnlyList<Reserva> pendientes = await _reservas.ListarPendientesAsync();
+        foreach (Reserva reserva in pendientes)
         {
-            VehiculoModelo modelo = _estado.ObtenerModelo(nombreModelo);
-            reserva = new Reserva(solicitante, modelo);
-            _estado.Reservas.Add(reserva.Id, reserva);
-            solicitante.Registrar(Actividad.ReservaCreada(modelo.Nombre));
+            TimeSpan demora = reserva.FechaCreacion + _plazoDeResolucion - DateTime.UtcNow;
+            _resolutor.Programar(reserva.Id, demora > TimeSpan.Zero ? demora : TimeSpan.Zero);
         }
 
-        // El modelo del curso: un Thread por reserva que duerme el plazo y después la resuelve.
-        Thread resolutor = new(() => DormirYResolver(reserva.Id))
+        if (pendientes.Count > 0)
         {
-            IsBackground = true,
-            Name = $"Reserva {reserva.Id}"
-        };
-        resolutor.Start();
+            Console.WriteLine($"{pendientes.Count} reserva(s) pendiente(s) reprogramada(s).");
+        }
+    }
+
+    // Parte del cierre: con el token de apagado ya cancelado, espera con un tope a las reservas que
+    // estaban confirmándose, para que el proceso no termine con un comprobante a medio escribir.
+    public async Task EsperarResolucionesEnCursoAsync(TimeSpan esperaMaxima)
+    {
+        try
+        {
+            await _resolutor.EsperarResolucionesEnCursoAsync().WaitAsync(esperaMaxima);
+        }
+        catch (TimeoutException)
+        {
+            Console.Error.WriteLine("Hay reservas que no terminaron de resolverse antes del cierre.");
+        }
+    }
+
+    // Solo lee aprobaciones persistidas y publica archivos. No toma el candado del dominio,
+    // ni modifica reservas ni registra compras. El límite evita reintentos sin fin durante el arranque.
+    public async Task RecuperarComprobantesAsync(CancellationToken token = default)
+    {
+        using CancellationTokenSource limite = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limite.CancelAfter(TiempoDeRecuperacion);
+        try
+        {
+            IReadOnlyList<Reserva> reservas = await _reservas.ListarParaComprobantesAsync(limite.Token);
+            int sinDatos = 0;
+            foreach (Reserva reserva in reservas)
+            {
+                limite.Token.ThrowIfCancellationRequested();
+                DatosDeComprobante? comprobante = reserva.TomarDatosDeComprobante();
+                if (comprobante is null)
+                {
+                    sinDatos++;
+                    continue;
+                }
+
+                await GenerarComprobanteAsync(comprobante, limite.Token);
+            }
+
+            if (sinDatos > 0)
+            {
+                Console.Error.WriteLine(
+                    $"{sinDatos} reserva(s) confirmada(s) o cancelada(s) sin datos históricos de aprobación: " +
+                    "no se reconstruyen sus comprobantes. Una cancelada pudo no haber sido aprobada.");
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            Console.Error.WriteLine(
+                "La recuperación de comprobantes agotó su tiempo de arranque. Se reintentará al iniciar nuevamente.");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception excepcion)
+        {
+            Console.Error.WriteLine(
+                $"No se pudieron recuperar los comprobantes; se reintentará al iniciar nuevamente: {excepcion.Message}");
+        }
+    }
+
+    public async Task<Guid> SolicitarReservaAsync(string nombreModelo, Usuario solicitante)
+    {
+        Reserva reserva;
+        await _candado.TomarAsync();
+        try
+        {
+            VehiculoModelo modelo = await _modelos.ObtenerAsync(nombreModelo);
+            reserva = new Reserva(solicitante, modelo);
+            await _reservas.AgregarAsync(reserva, Actividad.ReservaCreada(modelo.Nombre));
+            // Se registra antes de liberar el candado: una cancelación posterior encuentra su CTS.
+            // La espera es un Task.Delay cancelable y no ocupa ningún hilo mientras dura.
+            _resolutor.Programar(reserva.Id, _plazoDeResolucion);
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+
         return reserva.Id;
     }
 
-    public void CancelarReserva(Guid idReserva, Usuario solicitante)
+    public async Task CancelarReservaAsync(Guid idReserva, Usuario solicitante)
     {
-        lock (_estado.Candado)
+        await _candado.TomarAsync();
+        try
         {
-            Reserva reserva = _estado.ObtenerReserva(idReserva);
+            Reserva reserva = await _reservas.BuscarAsync(idReserva)
+                ?? throw new DominioException($"No existe la reserva {idReserva}");
             if (!reserva.FueHechaPor(solicitante.NombreUsuario))
             {
                 throw new DominioException("Solo se pueden cancelar las reservas propias");
             }
 
+            bool estabaPendiente = reserva.EstaPendiente;
             reserva.Cancelar();
-            solicitante.Registrar(Actividad.ReservaCancelada(reserva.NombreDelModelo()));
+            await _reservas.ActualizarEstadoAsync(
+                reserva, Actividad.ReservaCancelada(reserva.NombreDelModelo()));
+            if (estabaPendiente)
+            {
+                // La espera se corta recién con la cancelación guardada: si la base falla, la reserva
+                // sigue Pendiente y su espera sigue viva para resolverla. Si la resolución ya había
+                // arrancado, espera este candado y al entrar ve que la reserva dejó de estar pendiente.
+                _resolutor.Cancelar(idReserva);
+            }
+        }
+        finally
+        {
+            _candado.Liberar();
         }
     }
 
-    public IReadOnlyList<LecturaDeReserva> ConsultarReservasDe(Usuario usuario)
+    // Solo el dueño puede pedir el comprobante, y solo existe si la reserva se aprobó alguna vez: una
+    // cancelada después de aprobarse lo conserva. El archivo lo resuelve la capa de arriba.
+    public async Task<DatosDeComprobante> ConsultarComprobanteAsync(Guid idReserva, Usuario solicitante)
     {
-        lock (_estado.Candado)
+        await _candado.TomarAsync();
+        try
         {
-            return _estado.Reservas.Values
-                .Where(reserva => reserva.FueHechaPor(usuario.NombreUsuario))
+            Reserva reserva = await _reservas.BuscarAsync(idReserva)
+                ?? throw new DominioException($"No existe la reserva {idReserva}");
+            if (!reserva.FueHechaPor(solicitante.NombreUsuario))
+            {
+                throw new DominioException("Solo se puede descargar el comprobante de las reservas propias");
+            }
+
+            return reserva.TomarDatosDeComprobante()
+                ?? throw new DominioException(
+                    $"La reserva {idReserva} no tiene comprobante: solo las reservas aprobadas lo generan");
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
+    public async Task<IReadOnlyList<LecturaDeReserva>> ConsultarReservasDeAsync(Usuario usuario)
+    {
+        await _candado.TomarAsync();
+        try
+        {
+            return (await _reservas.ListarDeAsync(usuario.NombreUsuario))
                 .Select(reserva => reserva.TomarLectura())
                 .ToList();
         }
+        finally
+        {
+            _candado.Liberar();
+        }
     }
 
-    private void DormirYResolver(Guid idReserva)
+    private async Task ResolverReservaAsync(Guid idReserva)
     {
+        DatosDeComprobante? comprobante = null;
+        // Política de apagado: una resolución que todavía espera el candado se abandona (la reserva
+        // queda Pendiente y el próximo arranque la reprograma). Una que ya lo tomó se completa, y el
+        // cierre la espera junto con su comprobante.
+        await _candado.TomarAsync(_apagado);
         try
         {
-            Thread.Sleep(_segundosDeAprobacion * 1000);
-            ResolverReserva(idReserva);
-        }
-        catch (Exception exception)
-        {
-            // Sin este catch la excepción mataría el Thread en silencio y la reserva quedaría Pendiente.
-            Console.Error.WriteLine($"No se pudo resolver la reserva {idReserva}: {exception}");
-        }
-    }
-
-    private void ResolverReserva(Guid idReserva)
-    {
-        lock (_estado.Candado)
-        {
+            Reserva? reserva = await _reservas.BuscarAsync(idReserva);
             // Si la cancelaron antes de que venciera el plazo, ya no hay nada que resolver.
-            if (!_estado.Reservas.TryGetValue(idReserva, out Reserva? reserva) || !reserva.EstaPendiente)
+            if (reserva is null || !reserva.EstaPendiente)
             {
                 return;
             }
 
-            int disponibles = reserva.Modelo.Stock - _estado.ContarConfirmadas(reserva.Modelo);
+            VehiculoModelo modelo = await _modelos.BuscarPorIdAsync(reserva.ModeloId!.Value)
+                ?? throw new InvalidOperationException(
+                    $"La reserva pendiente {idReserva} apunta a un modelo que no existe");
+            int disponibles = modelo.Stock - await _reservas.ContarConfirmadasAsync(modelo.Id);
             if (disponibles > 0)
             {
-                reserva.Confirmar();
+                reserva.Confirmar(modelo.Datos.Precio);
                 // Solo una confirmación cuenta como compra en el historial. Un rechazo no registra nada.
-                reserva.Solicitante.Registrar(Actividad.Compra(reserva.NombreDelModelo()));
+                await _reservas.ActualizarEstadoAsync(
+                    reserva, Actividad.Compra(reserva.NombreDelModelo()));
+                // DATETIME guarda segundos: la primera publicación usa el mismo snapshot que la recuperación.
+                Reserva persistida = await _reservas.BuscarAsync(idReserva)
+                    ?? throw new InvalidOperationException($"No existe la reserva aprobada {idReserva}");
+                comprobante = persistida.TomarDatosDeComprobante();
             }
             else
             {
                 reserva.Rechazar();
+                await _reservas.ActualizarEstadoAsync(reserva, null);
             }
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+
+        if (comprobante is not null)
+        {
+            await GenerarComprobanteAsync(comprobante);
+        }
+    }
+
+    // La aprobación y su actividad ya están confirmadas. Fallar el archivo no revierte SQL;
+    // la información histórica queda guardada para el próximo intento de recuperación.
+    private async Task GenerarComprobanteAsync(DatosDeComprobante comprobante, CancellationToken token = default)
+    {
+        try
+        {
+            await _comprobantes.GenerarAsync(comprobante, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception excepcion)
+        {
+            Console.Error.WriteLine(
+                $"No se pudo generar el comprobante de la reserva {comprobante.IdReserva}; " +
+                $"queda pendiente para recuperar al iniciar: {excepcion.Message}");
         }
     }
 }

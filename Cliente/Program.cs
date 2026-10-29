@@ -1,4 +1,3 @@
-using System.Configuration;
 using System.Net.Sockets;
 using Common;
 
@@ -10,16 +9,16 @@ internal static class Program
     private const string ConexionPerdida =
         "Se perdió la conexión con el servidor. Es posible que se haya apagado.";
 
-    private static int Main()
+    private static async Task<int> Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         Console.InputEncoding = System.Text.Encoding.UTF8;
         try
         {
-            Ejecutar();
+            await EjecutarAsync();
             return 0;
         }
-        catch (ConfigurationErrorsException excepcion)
+        catch (ConfiguracionInvalidaException excepcion)
         {
             Consola.ErrorFatal($"Configuración inválida: {excepcion.Message}");
         }
@@ -54,38 +53,48 @@ internal static class Program
         return 1;
     }
 
-    private static void Ejecutar()
+    private static async Task EjecutarAsync()
     {
         ConfiguracionCliente configuracion = ConfiguracionCliente.Cargar();
         bool reintentar;
         do
         {
-            reintentar = IntentarConexionYContinuar(configuracion);
+            reintentar = await IntentarConexionYContinuarAsync(configuracion);
         } while (reintentar);
     }
 
-    private static bool IntentarConexionYContinuar(ConfiguracionCliente configuracion)
+    private static async Task<bool> IntentarConexionYContinuarAsync(ConfiguracionCliente configuracion)
     {
         ConexionConServidor conexion;
         try
         {
-            conexion = ConexionConServidor.Conectar(configuracion);
+            conexion = await ConexionConServidor.ConectarAsync(configuracion);
         }
-        catch (SocketException excepcion) when (
-            excepcion.SocketErrorCode == SocketError.ConnectionRefused)
+        catch (SocketException excepcion) when (AmeritaReintento(excepcion.SocketErrorCode))
         {
             return ElegirSiReintentar();
         }
 
-        using (conexion)
+        await using (conexion)
         {
             Consola.Titulo("Sistema de Modelos y Reservas");
-            Consola.Exito($"Conectado a {configuracion.Endpoint}");
-            new Menu(conexion).Ejecutar();
+            Consola.Exito($"Conectado a {configuracion.Destino}");
+            await new Menu(conexion).EjecutarAsync();
         }
 
         return false;
     }
+
+    // Fallas que pueden resolverse solas: el servidor todavía no escucha, su nombre todavía no
+    // resuelve o su red todavía no está disponible (en Docker, el contenedor del servidor aún no
+    // existe, está apagado o no está en la red).
+    private static bool AmeritaReintento(SocketError error)
+        => error is SocketError.ConnectionRefused
+            or SocketError.HostNotFound
+            or SocketError.TryAgain
+            or SocketError.TimedOut
+            or SocketError.HostUnreachable
+            or SocketError.NetworkUnreachable;
 
     private static bool ElegirSiReintentar()
     {
@@ -94,19 +103,19 @@ internal static class Program
         Consola.Info("[Enter] Reintentar");
         Consola.Info($"[{OpcionDeSalida}] Salir");
 
-        while (true)
+        string? entrada = Console.ReadLine();
+        while (!EsEleccionValida(entrada))
         {
-            string? entrada = Console.ReadLine();
-            if (entrada is null
-                || entrada.Trim().Equals(OpcionDeSalida, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            if (entrada.Length == 0)
-                return true;
-
             Consola.Error("Opción inválida. Presione Enter para reintentar o escriba S para salir.");
+            entrada = Console.ReadLine();
         }
+
+        return entrada is { Length: 0 };
     }
+
+    // Fin de entrada cuenta como salir. Enter vacío reintenta.
+    private static bool EsEleccionValida(string? entrada)
+        => entrada is null
+           || entrada.Length == 0
+           || entrada.Trim().Equals(OpcionDeSalida, StringComparison.OrdinalIgnoreCase);
 }

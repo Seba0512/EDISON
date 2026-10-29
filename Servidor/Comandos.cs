@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Common;
 using Servidor.Dominio.Entidades;
 using Servidor.Dominio.Excepciones;
@@ -8,32 +9,35 @@ namespace Servidor;
 internal sealed class EjecutorDeComandos
 {
     public const string SesionRequerida = "Debe iniciar sesión para realizar esta operación";
+    private const string BaseNoDisponible =
+        "No se pudo acceder a los datos del sistema. Intente nuevamente en unos instantes.";
 
     private readonly ServicioDeUsuarios _usuarios;
     private readonly ServicioDeModelos _modelos;
     private readonly ServicioDeReservas _reservas;
     private readonly ImagenesEnDisco _imagenes;
-    private readonly long _maxFileBytes;
+    private readonly ComprobantesEnDisco _comprobantes;
 
     public EjecutorDeComandos(
         ServicioDeUsuarios usuarios,
         ServicioDeModelos modelos,
         ServicioDeReservas reservas,
         ImagenesEnDisco imagenes,
-        long maxFileBytes)
+        ComprobantesEnDisco comprobantes)
     {
         _usuarios = usuarios;
         _modelos = modelos;
         _reservas = reservas;
         _imagenes = imagenes;
-        _maxFileBytes = maxFileBytes;
+        _comprobantes = comprobantes;
     }
 
-    public RespuestaDelServidor Ejecutar(Trama solicitud, SesionDeCliente sesion)
+    public async Task<RespuestaDelServidor> EjecutarAsync(
+        Trama solicitud, SesionDeCliente sesion, CancellationToken token)
     {
         try
         {
-            return Responder(solicitud, sesion);
+            return await ResponderAsync(solicitud, sesion, token);
         }
         catch (DominioException excepcion)
         {
@@ -51,9 +55,24 @@ internal sealed class EjecutorDeComandos
             Console.Error.WriteLine($"{excepcion.Message} Detalle: {excepcion.InnerException?.Message}");
             return RespuestaDelServidor.Rechazo(excepcion.Message);
         }
+        catch (ComprobanteNoDisponibleException excepcion)
+        {
+            // La aprobación está en la base; solo falta el archivo. Se rechaza y la conexión sigue.
+            Console.Error.WriteLine($"{excepcion.Message} Detalle: {excepcion.InnerException?.Message}");
+            return RespuestaDelServidor.Rechazo(excepcion.Message);
+        }
+        catch (DbException excepcion)
+        {
+            // Que la base no responda no es un error del servidor ni desincroniza el stream: se
+            // rechaza el pedido y la sesión sigue. El detalle técnico queda en la consola del servidor.
+            Console.Error.WriteLine(
+                $"Error de base de datos en CMD {solicitud.Comando:D2}: {excepcion.Message}");
+            return RespuestaDelServidor.Rechazo(BaseNoDisponible);
+        }
     }
 
-    private RespuestaDelServidor Responder(Trama solicitud, SesionDeCliente sesion)
+    private async Task<RespuestaDelServidor> ResponderAsync(
+        Trama solicitud, SesionDeCliente sesion, CancellationToken token)
     {
         if (ExigeSesion(solicitud.Comando) && sesion.UsuarioAutenticado is null)
         {
@@ -63,33 +82,35 @@ internal sealed class EjecutorDeComandos
         switch (solicitud.Comando)
         {
             case Comandos.Registrar:
-                return Registrar(solicitud);
+                return await RegistrarAsync(solicitud);
             case Comandos.IniciarSesion:
-                return IniciarSesion(solicitud, sesion);
+                return await IniciarSesionAsync(solicitud, sesion);
             case Comandos.CerrarSesion:
-                return CerrarSesion(solicitud, sesion);
+                return await CerrarSesionAsync(solicitud, sesion);
             case Comandos.AltaDeModelo:
-                return AltaDeModelo(solicitud, sesion.UsuarioAutenticado!);
+                return await AltaDeModeloAsync(solicitud, sesion.UsuarioAutenticado!);
             case Comandos.ModificarModelo:
-                return ModificarModelo(solicitud, sesion.UsuarioAutenticado!);
+                return await ModificarModeloAsync(solicitud, sesion.UsuarioAutenticado!);
             case Comandos.BajaDeModelo:
-                return BajaDeModelo(solicitud, sesion.UsuarioAutenticado!);
+                return await BajaDeModeloAsync(solicitud, sesion.UsuarioAutenticado!);
             case Comandos.BuscarModelos:
-                return BuscarModelos(solicitud);
+                return await BuscarModelosAsync(solicitud);
             case Comandos.ConsultarModelo:
-                return ConsultarModelo(solicitud);
+                return await ConsultarModeloAsync(solicitud);
             case Comandos.SubirImagen:
-                return SubirImagen(solicitud, sesion.UsuarioAutenticado!);
+                return await SubirImagenAsync(solicitud, sesion, token);
             case Comandos.DescargarImagen:
-                return DescargarImagen(solicitud);
+                return await DescargarImagenAsync(solicitud);
             case Comandos.SolicitarReserva:
-                return SolicitarReserva(solicitud, sesion.UsuarioAutenticado!);
+                return await SolicitarReservaAsync(solicitud, sesion.UsuarioAutenticado!);
             case Comandos.CancelarReserva:
-                return CancelarReserva(solicitud, sesion.UsuarioAutenticado!);
+                return await CancelarReservaAsync(solicitud, sesion.UsuarioAutenticado!);
             case Comandos.ConsultarMisReservas:
-                return ConsultarMisReservas(solicitud, sesion.UsuarioAutenticado!);
+                return await ConsultarMisReservasAsync(solicitud, sesion.UsuarioAutenticado!);
+            case Comandos.DescargarComprobante:
+                return await DescargarComprobanteAsync(solicitud, sesion.UsuarioAutenticado!);
             case Comandos.ConsultarHistorial:
-                return ConsultarHistorial(solicitud, sesion.UsuarioAutenticado!);
+                return await ConsultarHistorialAsync(solicitud, sesion.UsuarioAutenticado!);
             default:
                 return RespuestaDelServidor.Rechazo("CMD no soportado");
         }
@@ -102,17 +123,17 @@ internal sealed class EjecutorDeComandos
             or Comandos.BuscarModelos or Comandos.ConsultarModelo
             or Comandos.SubirImagen or Comandos.DescargarImagen
             or Comandos.SolicitarReserva or Comandos.CancelarReserva or Comandos.ConsultarMisReservas
-            or Comandos.ConsultarHistorial;
+            or Comandos.DescargarComprobante or Comandos.ConsultarHistorial;
     }
 
-    private RespuestaDelServidor Registrar(Trama solicitud)
+    private async Task<RespuestaDelServidor> RegistrarAsync(Trama solicitud)
     {
         Credenciales credenciales = Mensajes.ACredenciales(solicitud.DatosComoTexto());
-        Usuario usuario = _usuarios.Registrar(credenciales.NombreUsuario, credenciales.Clave);
+        Usuario usuario = await _usuarios.RegistrarAsync(credenciales.NombreUsuario, credenciales.Clave);
         return RespuestaDelServidor.Ok($"Usuario '{usuario.NombreUsuario}' registrado");
     }
 
-    private RespuestaDelServidor IniciarSesion(Trama solicitud, SesionDeCliente sesion)
+    private async Task<RespuestaDelServidor> IniciarSesionAsync(Trama solicitud, SesionDeCliente sesion)
     {
         if (sesion.UsuarioAutenticado is not null)
         {
@@ -120,38 +141,51 @@ internal sealed class EjecutorDeComandos
         }
 
         Credenciales credenciales = Mensajes.ACredenciales(solicitud.DatosComoTexto());
-        Usuario usuario = _usuarios.IniciarSesion(credenciales.NombreUsuario, credenciales.Clave);
+        Usuario usuario = await _usuarios.IniciarSesionAsync(credenciales.NombreUsuario, credenciales.Clave);
         sesion.UsuarioAutenticado = usuario;
         return RespuestaDelServidor.Ok($"Bienvenido, {usuario.NombreUsuario}");
     }
 
-    private RespuestaDelServidor CerrarSesion(Trama solicitud, SesionDeCliente sesion)
+    private async Task<RespuestaDelServidor> CerrarSesionAsync(Trama solicitud, SesionDeCliente sesion)
     {
         ExigirDatosVacios(solicitud);
-        _usuarios.CerrarSesion(sesion.UsuarioAutenticado!);
-        sesion.UsuarioAutenticado = null;
+        try
+        {
+            await _usuarios.CerrarSesionAsync(sesion.UsuarioAutenticado!);
+        }
+        finally
+        {
+            // La sesión se cierra aunque no se haya podido registrar en el historial: si quedara
+            // abierta, el cliente (que ya volvió al menú anónimo) no podría volver a iniciar sesión.
+            sesion.UsuarioAutenticado = null;
+        }
+
         return RespuestaDelServidor.Ok("Sesión cerrada");
     }
 
-    private RespuestaDelServidor AltaDeModelo(Trama solicitud, Usuario usuario)
+    private async Task<RespuestaDelServidor> AltaDeModeloAsync(Trama solicitud, Usuario usuario)
     {
-        _modelos.AltaDeModelo(FichaRecibida(solicitud), usuario);
+        await _modelos.AltaDeModeloAsync(FichaRecibida(solicitud), usuario);
         return RespuestaDelServidor.Ok("Modelo creado correctamente.");
     }
 
-    private RespuestaDelServidor ModificarModelo(Trama solicitud, Usuario usuario)
+    private async Task<RespuestaDelServidor> ModificarModeloAsync(Trama solicitud, Usuario usuario)
     {
-        _modelos.ModificarModelo(FichaRecibida(solicitud), usuario);
+        await _modelos.ModificarModeloAsync(FichaRecibida(solicitud), usuario);
         return RespuestaDelServidor.Ok("Modelo modificado correctamente.");
     }
 
-    private RespuestaDelServidor BajaDeModelo(Trama solicitud, Usuario usuario)
+    private async Task<RespuestaDelServidor> BajaDeModeloAsync(Trama solicitud, Usuario usuario)
     {
-        _modelos.EliminarModelo(solicitud.DatosComoTexto(), usuario, _imagenes.Eliminar);
-        return RespuestaDelServidor.Ok("Modelo eliminado correctamente.");
+        bool limpiezaCompleta = await _modelos.EliminarModeloAsync(solicitud.DatosComoTexto(), usuario);
+        return limpiezaCompleta
+            ? RespuestaDelServidor.Ok("Modelo eliminado correctamente.")
+            : RespuestaDelServidor.Rechazo(
+                "El modelo fue eliminado, pero la limpieza de su imagen queda pendiente. " +
+                "Se reintentará al iniciar el servidor.");
     }
 
-    private RespuestaDelServidor BuscarModelos(Trama solicitud)
+    private async Task<RespuestaDelServidor> BuscarModelosAsync(Trama solicitud)
     {
         FiltrosDeBusqueda filtros = Mensajes.AFiltros(solicitud.DatosComoTexto());
         FiltroDeModelos filtro = new(
@@ -162,7 +196,7 @@ internal sealed class EjecutorDeComandos
             filtros.MinimoDisponibles);
 
         List<ModeloListado> listado = new();
-        foreach (LecturaDeModelo modelo in _modelos.Buscar(filtro))
+        foreach (LecturaDeModelo modelo in await _modelos.BuscarAsync(filtro))
         {
             listado.Add(new ModeloListado(
                 modelo.Nombre, modelo.Precio, modelo.FechaEntregaPrometida, modelo.UnidadesDisponibles));
@@ -171,9 +205,9 @@ internal sealed class EjecutorDeComandos
         return RespuestaDelServidor.Ok(Mensajes.DeModelosListados(listado));
     }
 
-    private RespuestaDelServidor ConsultarModelo(Trama solicitud)
+    private async Task<RespuestaDelServidor> ConsultarModeloAsync(Trama solicitud)
     {
-        LecturaDeModelo modelo = _modelos.ConsultarLectura(solicitud.DatosComoTexto());
+        LecturaDeModelo modelo = await _modelos.ConsultarLecturaAsync(solicitud.DatosComoTexto());
         DetalleDeModelo detalle = new(
             modelo.Nombre,
             modelo.Descripcion,
@@ -186,76 +220,58 @@ internal sealed class EjecutorDeComandos
         return RespuestaDelServidor.Ok(Mensajes.DeDetalleDeModelo(detalle));
     }
 
-    // La imagen viaja dentro de DATOS: primero el texto "modelo#archivo" y después sus bytes.
-    private RespuestaDelServidor SubirImagen(Trama solicitud, Usuario usuario)
+    // La subida va en dos pasos: validado el anuncio, la sesión confirma que puede recibir y
+    // recién entonces el cliente manda las partes, que se escriben directo al archivo temporal.
+    private async Task<RespuestaDelServidor> SubirImagenAsync(
+        Trama solicitud, SesionDeCliente sesion, CancellationToken token)
     {
-        (string mensaje, byte[] imagen) = Mensajes.ATextoYBinario(solicitud.Datos.Span);
-        if (imagen.LongLength > _maxFileBytes)
-        {
-            return RespuestaDelServidor.Rechazo(
-                $"El archivo supera el tamaño máximo permitido ({_maxFileBytes} bytes)");
-        }
-
-        (string nombreModelo, string nombreArchivoCliente) = Mensajes.ASubidaDeImagen(mensaje);
-        string extension = Path.GetExtension(ImagenesEnDisco.ValidarNombre(nombreArchivoCliente));
+        SubidaDeImagen subida = Mensajes.ASubidaDeImagen(solicitud.DatosComoTexto());
+        string extension = Path.GetExtension(ImagenesEnDisco.ValidarNombre(subida.NombreArchivo));
         string nombreArchivoNuevo = $"{Guid.NewGuid():N}{extension}";
-        using MemoryStream archivo = new(imagen);
-        _imagenes.Guardar(nombreArchivoNuevo, archivo);
+        await _imagenes.GuardarAsync(
+            nombreArchivoNuevo,
+            destino => sesion.RecibirArchivoAsync(solicitud.Comando, destino, subida.Largo, token));
 
-        string nombreArchivoAnterior = CambiarImagen(nombreModelo, nombreArchivoNuevo, usuario);
+        string nombreArchivoAnterior =
+            await CambiarImagenAsync(subida.NombreModelo, nombreArchivoNuevo, sesion.UsuarioAutenticado!);
         IntentarEliminarImagen(nombreArchivoAnterior, "No se pudo limpiar la imagen reemplazada");
         return RespuestaDelServidor.Ok("Imagen actualizada correctamente.");
     }
 
-    private RespuestaDelServidor DescargarImagen(Trama solicitud)
+    // La respuesta solo anuncia nombre y largo: la sesión manda las partes después de la trama,
+    // leyéndolas del disco de a una. La subida ya garantizó que la imagen no supera el máximo.
+    private async Task<RespuestaDelServidor> DescargarImagenAsync(Trama solicitud)
     {
-        LecturaDeModelo modelo = _modelos.ConsultarLectura(solicitud.DatosComoTexto());
+        LecturaDeModelo modelo = await _modelos.ConsultarLecturaAsync(solicitud.DatosComoTexto());
         if (!modelo.TieneImagen)
         {
             return RespuestaDelServidor.Rechazo($"El modelo {modelo.Nombre} no tiene imagen");
         }
 
         string nombreSugerido = $"{modelo.Nombre}{Path.GetExtension(modelo.NombreArchivoImagen)}";
-        using Stream origen = _imagenes.AbrirLectura(modelo.NombreArchivoImagen);
-        if (origen.Length > _maxFileBytes)
-        {
-            return RespuestaDelServidor.Rechazo(
-                $"La imagen supera el tamaño máximo de transferencia ({_maxFileBytes} bytes)");
-        }
-
-        try
-        {
-            using MemoryStream memoria = new();
-            origen.CopyTo(memoria);
-            return RespuestaDelServidor.OkConArchivo(nombreSugerido, memoria.ToArray());
-        }
-        catch (IOException excepcion)
-        {
-            // Todavía no se escribió nada en la red: se puede rechazar y la conexión sigue.
-            Console.Error.WriteLine($"No se pudo leer la imagen del modelo {modelo.Nombre}: {excepcion.Message}");
-            return RespuestaDelServidor.Rechazo("No se pudo leer la imagen en el servidor. Intente nuevamente.");
-        }
+        return RespuestaDelServidor.OkConArchivo(
+            nombreSugerido, _imagenes.AbrirLectura(modelo.NombreArchivoImagen));
     }
 
-    private RespuestaDelServidor SolicitarReserva(Trama solicitud, Usuario usuario)
+    private async Task<RespuestaDelServidor> SolicitarReservaAsync(Trama solicitud, Usuario usuario)
     {
-        Guid idReserva = _reservas.SolicitarReserva(solicitud.DatosComoTexto(), usuario);
+        Guid idReserva = await _reservas.SolicitarReservaAsync(solicitud.DatosComoTexto(), usuario);
         return RespuestaDelServidor.Ok(
             $"Reserva {FormatoDeCampos.De(idReserva)} creada, pendiente de aprobación");
     }
 
-    private RespuestaDelServidor CancelarReserva(Trama solicitud, Usuario usuario)
+    private async Task<RespuestaDelServidor> CancelarReservaAsync(Trama solicitud, Usuario usuario)
     {
         Guid idReserva = FormatoDeCampos.AGuid(solicitud.DatosComoTexto());
-        _reservas.CancelarReserva(idReserva, usuario);
+        await _reservas.CancelarReservaAsync(idReserva, usuario);
         return RespuestaDelServidor.Ok($"Reserva '{idReserva}' cancelada");
     }
 
-    private RespuestaDelServidor ConsultarMisReservas(Trama solicitud, Usuario usuario)
+    private async Task<RespuestaDelServidor> ConsultarMisReservasAsync(Trama solicitud, Usuario usuario)
     {
         ExigirDatosVacios(solicitud);
         List<ReservaListada> listado = new();
-        foreach (LecturaDeReserva reserva in _reservas.ConsultarReservasDe(usuario))
+        foreach (LecturaDeReserva reserva in await _reservas.ConsultarReservasDeAsync(usuario))
         {
             listado.Add(new ReservaListada(
                 reserva.Id,
@@ -268,11 +284,21 @@ internal sealed class EjecutorDeComandos
         return RespuestaDelServidor.Ok(Mensajes.DeReservasListadas(listado));
     }
 
-    private RespuestaDelServidor ConsultarHistorial(Trama solicitud, Usuario usuario)
+    // Igual que la imagen: la respuesta anuncia nombre y largo y la sesión manda las partes después.
+    // El comprobante sigue guardado en el servidor; la descarga es una copia para el cliente.
+    private async Task<RespuestaDelServidor> DescargarComprobanteAsync(Trama solicitud, Usuario usuario)
+    {
+        Guid idReserva = FormatoDeCampos.AGuid(solicitud.DatosComoTexto());
+        DatosDeComprobante comprobante = await _reservas.ConsultarComprobanteAsync(idReserva, usuario);
+        (string nombre, Stream contenido) = _comprobantes.AbrirLectura(comprobante);
+        return RespuestaDelServidor.OkConArchivo(nombre, contenido);
+    }
+
+    private async Task<RespuestaDelServidor> ConsultarHistorialAsync(Trama solicitud, Usuario usuario)
     {
         ExigirDatosVacios(solicitud);
         List<ActividadListada> listado = new();
-        foreach (Actividad actividad in _usuarios.HistorialDe(usuario))
+        foreach (Actividad actividad in await _usuarios.HistorialDeAsync(usuario))
         {
             listado.Add(new ActividadListada(
                 actividad.Tipo.ToString(), actividad.Detalle, actividad.FechaHora));
@@ -292,18 +318,54 @@ internal sealed class EjecutorDeComandos
         return new FichaDeModelo(datosDeModelo, datos.Stock);
     }
 
-    private string CambiarImagen(string nombreModelo, string nombreArchivoNuevo, Usuario usuario)
+    private async Task<string> CambiarImagenAsync(string nombreModelo, string nombreArchivoNuevo, Usuario usuario)
     {
         try
         {
-            return _modelos.CambiarImagenDeModelo(nombreModelo, nombreArchivoNuevo, usuario);
+            return await _modelos.CambiarImagenDeModeloAsync(nombreModelo, nombreArchivoNuevo, usuario);
         }
         catch (DominioException)
         {
-            // Si el dominio rechaza el cambio, la imagen recién guardada no debe quedar huérfana.
+            // El dominio lo rechazó antes de escribir: seguro que ningún modelo apunta a la imagen.
             IntentarEliminarImagen(
                 nombreArchivoNuevo, "No se pudo compensar la imagen nueva tras rechazarse el cambio");
             throw;
+        }
+        catch
+        {
+            await CompensarSiNoQuedoAsociadaAsync(nombreModelo, nombreArchivoNuevo);
+            throw;
+        }
+    }
+
+    // Cualquier otra falla pudo ocurrir después del commit (por ejemplo, la conexión se cortó mientras
+    // MySQL confirmaba). La imagen se borra solo si la base confirma que no quedó asociada: un archivo
+    // huérfano ocupa lugar y la reconciliación del arranque lo limpia, pero borrar uno en uso dejaría
+    // al modelo sin su imagen.
+    private async Task CompensarSiNoQuedoAsociadaAsync(string nombreModelo, string nombreArchivoNuevo)
+    {
+        bool asociada;
+        try
+        {
+            asociada = (await _modelos.ConsultarLecturaAsync(nombreModelo)).NombreArchivoImagen
+                       == nombreArchivoNuevo;
+        }
+        catch (DominioException)
+        {
+            asociada = false;
+        }
+        catch (DbException excepcion)
+        {
+            Console.Error.WriteLine(
+                $"No se pudo comprobar si la imagen '{nombreArchivoNuevo}' quedó asociada; se conserva " +
+                $"hasta la reconciliación del próximo arranque: {excepcion.Message}");
+            return;
+        }
+
+        if (!asociada)
+        {
+            IntentarEliminarImagen(
+                nombreArchivoNuevo, "No se pudo compensar la imagen nueva tras fallar el cambio");
         }
     }
 

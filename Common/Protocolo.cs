@@ -20,6 +20,7 @@ public static class Comandos
     public const int SolicitarReserva = 20;
     public const int CancelarReserva = 21;
     public const int ConsultarMisReservas = 22;
+    public const int DescargarComprobante = 23;
 
     public const int ConsultarHistorial = 30;
 }
@@ -31,6 +32,18 @@ public static class Estados
     public const string Error = "ER";
     public const string Interno = "IN";
     public const int Largo = 2;
+}
+
+// Los límites son reglas del protocolo, no del entorno: cliente y servidor tienen que usar los
+// mismos valores, así que se definen una sola vez acá en vez de configurarse en cada uno.
+public static class Limites
+{
+    public const long LargoMaximoDeArchivo = 10 * 1024 * 1024;
+
+    // Tope de DATOS: frena un LARGO absurdo antes de reservar memoria para leerlo. Los archivos
+    // no viajan en DATOS sino después de la trama, en partes (TransferenciaPorPartes), así que
+    // DATOS solo lleva texto: 1 MiB alcanza para listados de miles de modelos.
+    public const int LargoMaximoDeDatos = 1024 * 1024;
 }
 
 // La trama es [CMD: 2 caracteres '00'-'99'][LARGO: Int32 big-endian][DATOS: LARGO bytes].
@@ -67,9 +80,18 @@ public static class TextoUtf8
     private static readonly Encoding Codificacion = new UTF8Encoding(
         encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    // Un texto con medio carácter (un surrogate suelto) no tiene representación UTF-8: igual que al
+    // decodificar, se informa como error de protocolo y no como una excepción de .NET sin manejar.
     public static byte[] Codificar(string texto)
     {
-        return Codificacion.GetBytes(texto);
+        try
+        {
+            return Codificacion.GetBytes(texto);
+        }
+        catch (EncoderFallbackException excepcion)
+        {
+            throw new ProtocoloException("El texto contiene caracteres que no se pueden enviar", excepcion);
+        }
     }
 
     public static string Decodificar(ReadOnlySpan<byte> bytes)
@@ -90,46 +112,34 @@ public sealed class CodecDeTramas
     private const int LargoComando = 2;
     private const int LargoCampoLargo = 4;
 
-    private readonly int _maxPayloadBytes;
-
-    public CodecDeTramas(int maxPayloadBytes)
+    public async Task<Trama> LeerAsync(Stream stream, CancellationToken token = default)
     {
-        if (maxPayloadBytes <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(maxPayloadBytes));
-        }
-
-        _maxPayloadBytes = maxPayloadBytes;
-    }
-
-    public Trama Leer(Stream stream)
-    {
-        int comando = LeerComando(stream);
-        int largo = LeerLargo(stream);
-        byte[] datos = LeerExactamente(stream, largo, "DATOS");
+        int comando = await LeerComandoAsync(stream, token);
+        int largo = await LeerLargoAsync(stream, token);
+        byte[] datos = await LeerExactamenteAsync(stream, largo, "DATOS", token);
         return new Trama(comando, datos);
     }
 
-    public void Escribir(Stream stream, Trama trama)
+    public async Task EscribirAsync(Stream stream, Trama trama, CancellationToken token = default)
     {
         int largo = trama.Datos.Length;
         // La validación es previa a escribir: no se mandó nada todavía y la conexión puede seguir.
-        if (largo > _maxPayloadBytes)
+        if (largo > Limites.LargoMaximoDeDatos)
         {
-            throw new PayloadDemasiadoGrandeException(largo, _maxPayloadBytes);
+            throw new PayloadDemasiadoGrandeException(largo, Limites.LargoMaximoDeDatos);
         }
 
         byte[] salida = new byte[LargoComando + LargoCampoLargo + largo];
         salida[0] = (byte)('0' + trama.Comando / 10);
         salida[1] = (byte)('0' + trama.Comando % 10);
         BinaryPrimitives.WriteInt32BigEndian(salida.AsSpan(LargoComando, LargoCampoLargo), largo);
-        trama.Datos.Span.CopyTo(salida.AsSpan(LargoComando + LargoCampoLargo));
-        stream.Write(salida);
+        trama.Datos.CopyTo(salida.AsMemory(LargoComando + LargoCampoLargo));
+        await stream.WriteAsync(salida, token);
     }
 
-    private static int LeerComando(Stream stream)
+    private static async Task<int> LeerComandoAsync(Stream stream, CancellationToken token)
     {
-        byte[] comando = LeerInicioDeTrama(stream);
+        byte[] comando = await LeerInicioDeTramaAsync(stream, token);
         if (!EsDigito(comando[0]) || !EsDigito(comando[1]))
         {
             throw new ProtocoloException("CMD debe ser dos dígitos decimales");
@@ -139,13 +149,13 @@ public sealed class CodecDeTramas
     }
 
     // Cero bytes antes de empezar la trama: el otro lado cerró bien. A mitad de trama: quedó cortada.
-    private static byte[] LeerInicioDeTrama(Stream stream)
+    private static async Task<byte[]> LeerInicioDeTramaAsync(Stream stream, CancellationToken token)
     {
         byte[] buffer = new byte[LargoComando];
         int offset = 0;
         while (offset < buffer.Length)
         {
-            int recibidos = stream.Read(buffer, offset, buffer.Length - offset);
+            int recibidos = await stream.ReadAsync(buffer.AsMemory(offset), token);
             if (recibidos == 0 && offset == 0)
             {
                 throw new ConexionCerradaException();
@@ -162,11 +172,11 @@ public sealed class CodecDeTramas
         return buffer;
     }
 
-    private int LeerLargo(Stream stream)
+    private static async Task<int> LeerLargoAsync(Stream stream, CancellationToken token)
     {
-        byte[] bytes = LeerExactamente(stream, LargoCampoLargo, "LARGO");
+        byte[] bytes = await LeerExactamenteAsync(stream, LargoCampoLargo, "LARGO", token);
         int largo = BinaryPrimitives.ReadInt32BigEndian(bytes);
-        if (largo < 0 || largo > _maxPayloadBytes)
+        if (largo < 0 || largo > Limites.LargoMaximoDeDatos)
         {
             throw new ProtocoloException($"LARGO fuera de rango: {largo}");
         }
@@ -174,20 +184,19 @@ public sealed class CodecDeTramas
         return largo;
     }
 
-    // Read puede devolver menos bytes de los pedidos, así que se insiste hasta completar el campo.
-    private static byte[] LeerExactamente(Stream stream, int cantidad, string campo)
+    // ReadExactlyAsync insiste hasta completar el campo. Si la conexión se cierra antes, lanza
+    // EndOfStreamException, que acá se traduce a trama truncada.
+    private static async Task<byte[]> LeerExactamenteAsync(
+        Stream stream, int cantidad, string campo, CancellationToken token)
     {
         byte[] buffer = new byte[cantidad];
-        int offset = 0;
-        while (offset < cantidad)
+        try
         {
-            int recibidos = stream.Read(buffer, offset, cantidad - offset);
-            if (recibidos == 0)
-            {
-                throw new TramaTruncadaException(campo);
-            }
-
-            offset += recibidos;
+            await stream.ReadExactlyAsync(buffer, token);
+        }
+        catch (EndOfStreamException)
+        {
+            throw new TramaTruncadaException(campo);
         }
 
         return buffer;
@@ -199,30 +208,39 @@ public sealed class CodecDeTramas
     }
 }
 
-// El DATOS de toda respuesta empieza con dos caracteres de estado y sigue con el contenido.
-// El contenido es texto UTF-8, salvo en la descarga de imagen que lleva texto más binario.
-public sealed class RespuestaDelServidor
+// El DATOS de toda respuesta empieza con dos caracteres de estado y sigue con el contenido, que
+// siempre es texto UTF-8. Un archivo nunca va en DATOS: viaja después de la trama, en partes.
+public sealed class RespuestaDelServidor : IAsyncDisposable
 {
     private readonly byte[] _contenido;
+    // Stream.Null cuando la respuesta no lleva archivo: su largo es cero y no manda nada.
+    private readonly Stream _archivo;
 
     private RespuestaDelServidor(string estado, byte[] contenido)
+        : this(estado, contenido, Stream.Null)
+    {
+    }
+
+    private RespuestaDelServidor(string estado, byte[] contenido, Stream archivo)
     {
         Estado = estado;
         _contenido = contenido;
+        _archivo = archivo;
     }
 
     public string Estado { get; }
-
-    public ReadOnlyMemory<byte> ContenidoCrudo => _contenido;
 
     public static RespuestaDelServidor Ok(string contenido)
     {
         return new RespuestaDelServidor(Estados.Ok, TextoUtf8.Codificar(contenido));
     }
 
-    public static RespuestaDelServidor OkConArchivo(string texto, byte[] archivo)
+    // El contenido solo anuncia el nombre y el largo; las partes salen después, con EnviarArchivoAsync.
+    public static RespuestaDelServidor OkConArchivo(string nombreArchivo, Stream archivo)
     {
-        return new RespuestaDelServidor(Estados.Ok, Mensajes.DeTextoYBinario(texto, archivo));
+        ArchivoAnunciado anuncio = new(nombreArchivo, archivo.Length);
+        byte[] contenido = TextoUtf8.Codificar(Mensajes.DeArchivoAnunciado(anuncio));
+        return new RespuestaDelServidor(Estados.Ok, contenido, archivo);
     }
 
     public static RespuestaDelServidor Rechazo(string mensaje)
@@ -263,5 +281,16 @@ public sealed class RespuestaDelServidor
     public string ContenidoComoTexto()
     {
         return TextoUtf8.Decodificar(_contenido);
+    }
+
+    public Task EnviarArchivoAsync(
+        TransferenciaPorPartes transferencia, CancellationToken token = default)
+    {
+        return transferencia.EnviarAsync(_archivo, _archivo.Length, token);
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        return _archivo.DisposeAsync();
     }
 }

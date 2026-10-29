@@ -1,26 +1,22 @@
-using System.Net;
 using Common;
 
 namespace Cliente;
 
 internal sealed class ConfiguracionCliente
 {
-    public IPAddress ServerIp { get; private init; } = IPAddress.None;
+    // Puede ser una IP o un nombre (en Docker, el del contenedor del servidor).
+    public string ServerHost { get; private init; } = string.Empty;
     public int ServerPort { get; private init; }
-    public int MaxPayloadBytes { get; private init; }
     public string DownloadsDirectory { get; private init; } = string.Empty;
-    public int MaxFileBytes { get; private init; }
-    public IPEndPoint Endpoint => new(ServerIp, ServerPort);
+    public string Destino => $"{ServerHost}:{ServerPort}";
 
     public static ConfiguracionCliente Cargar()
     {
         return new ConfiguracionCliente
         {
-            ServerIp = ConfiguracionDeLaAplicacion.LeerDireccion("serverIp"),
-            ServerPort = ConfiguracionDeLaAplicacion.LeerPuerto("serverPort"),
-            MaxPayloadBytes = ConfiguracionDeLaAplicacion.LeerPositivo("maxPayloadBytes"),
-            DownloadsDirectory = ConfiguracionDeLaAplicacion.Leer("downloadsDirectory"),
-            MaxFileBytes = ConfiguracionDeLaAplicacion.LeerPositivo("maxFileBytes")
+            ServerHost = ConfiguracionDeLaAplicacion.LeerHost("SERVIDOR_HOST", "127.0.0.1"),
+            ServerPort = ConfiguracionDeLaAplicacion.LeerPuerto("SERVIDOR_PUERTO", 8080),
+            DownloadsDirectory = ConfiguracionDeLaAplicacion.Leer("DIRECTORIO_DESCARGAS", "descargas")
         };
     }
 }

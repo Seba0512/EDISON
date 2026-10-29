@@ -1,0 +1,158 @@
+# Edison: modelos y reservas de vehículos
+
+Trabajo de Programación de Redes de la Universidad ORT Uruguay (2026). Edison permite registrar
+usuarios, gestionar modelos de vehículos y realizar reservas. Incluye una aplicación Servidor y
+una aplicación Cliente. Las reservas aprobadas generan un comprobante.
+
+## Estructura de la solución
+
+| Carpeta | Contenido |
+|---|---|
+| `Servidor/` | Gestión de usuarios, modelos, reservas y comprobantes |
+| `Cliente/` | Aplicación de consola para utilizar el sistema |
+| `Common/` | Código compartido entre Cliente y Servidor |
+| `db/` | Preparación y actualización de la base de datos |
+| `docs/` | Documentación del trabajo, protocolo y diagramas |
+
+## Requisitos
+
+- Docker Desktop iniciado, con contenedores Linux.
+- SDK .NET 8.0 para ejecutar las aplicaciones desde Rider o con `dotnet`.
+- Git para actualizar el código.
+- PowerShell para los comandos de esta guía, ejecutados desde la raíz del repositorio.
+
+Elige una forma de ejecución y sigue usando la que ya tienes configurada.
+
+## Levantar la aplicación con Docker
+
+Si ya utilizabas una versión anterior, sigue primero la sección de actualización.
+
+**La primera vez**, si todavía no tienes un archivo `.env`, créalo:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Revisa las contraseñas de ese archivo siguiendo sus comentarios. Después, inicia la base de datos
+y el servidor:
+
+```powershell
+docker compose up -d --build
+```
+
+Para seguir el registro del servidor mientras corre:
+
+```powershell
+docker compose logs -f servidor
+```
+
+Cuando muestre `Servidor escuchando en 0.0.0.0:8080`, abre un cliente:
+
+```powershell
+docker compose run --rm --build cliente
+```
+
+Para utilizar varios clientes a la vez, repite el último comando en otra terminal.
+
+### Cliente en otra computadora
+
+El servidor publica el puerto 8080 en la máquina que lo ejecuta. En esa máquina, obtén su IP con
+`ipconfig` y permite el puerto 8080 en el firewall. En la otra computadora, dentro de la misma red,
+apunta el cliente a esa IP en lugar de `servidor` o `127.0.0.1`.
+
+Con .NET instalado:
+
+```powershell
+$env:SERVIDOR_HOST = '192.168.1.20'   # IP de la máquina del servidor
+dotnet run --project Cliente
+```
+
+Con Docker, construye la imagen del cliente en esa computadora y ejecútala en la red por defecto:
+
+```powershell
+docker build -f Cliente/Dockerfile -t edison-cliente:local .
+docker run --rm -it -e SERVIDOR_HOST=192.168.1.20 -e SERVIDOR_PUERTO=8080 edison-cliente:local
+```
+
+## Ejecutar desde Rider o con .NET
+
+Esta opción utiliza el contenedor de base de datos `edison-mysql`.
+
+**Solo si aún no lo tienes**, créalo una vez:
+
+```powershell
+docker run -d --name edison-mysql -p 3306:3306 `
+  -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=edison `
+  -e MYSQL_USER=edison -e MYSQL_PASSWORD=edison `
+  -v edison-mysql:/var/lib/mysql `
+  -v "${PWD}/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro" `
+  mysql:8.4
+```
+
+Si ya existe y está detenido, inícialo con `docker start edison-mysql`. Espera a que termine de iniciar.
+
+Las credenciales `root` y `edison` de ese comando son solo para desarrollo local y coinciden con la
+cadena de conexión por defecto del servidor. Para usar otras, define `MYSQL_CADENA_CONEXION` en la
+terminal antes de ejecutar el servidor.
+
+Con MySQL iniciado y las migraciones actualizadas, ejecuta el servidor:
+
+```powershell
+dotnet run --project Servidor
+```
+
+En otra terminal, ejecuta el cliente:
+
+```powershell
+dotnet run --project Cliente
+```
+
+También puedes iniciar cada proyecto desde Rider, primero Servidor y después Cliente.
+
+## Actualizar el código y las migraciones
+
+1. Cierra los clientes y detén el servidor. Con Compose, usa `docker compose stop servidor`.
+2. Mantén MySQL encendido y respalda la base de datos.
+3. Con tus cambios locales guardados en Git, actualiza la rama que vas a utilizar:
+
+   ```powershell
+   git pull --ff-only
+   ```
+
+4. Aplica las migraciones con el comando correspondiente a tu instalación.
+
+   Si utilizas `edison-mysql`:
+
+   ```powershell
+   .\db\Aplicar-Migraciones.ps1
+   ```
+
+   Si utilizas Docker Compose:
+
+   ```powershell
+   .\db\Aplicar-Migraciones.ps1 -Compose
+   ```
+
+5. Cuando aparezca `Migraciones completadas`, vuelve a iniciar Servidor y Cliente con los comandos
+   de la opción que utilizas. En Docker, `--build` incorpora los cambios del código.
+
+El comando aplica todas las migraciones disponibles. Si informa un error, resuélvelo antes de
+iniciar el servidor.
+
+## Cerrar la aplicación
+
+- Cliente: elegir **Salir** en el menú.
+- Servidor ejecutado localmente: escribir `salir` en su consola o presionar Ctrl+C. Es un cierre
+  seguro y conserva todos los datos.
+- Aplicación completa con Docker: ejecutar `docker compose stop`. También es un cierre seguro.
+- Cerrar la ventana del servidor, matar el proceso o cortar la energía es un cierre inseguro: en el
+  próximo arranque el servidor descarta usuarios, modelos, reservas, historial, imágenes y
+  comprobantes. Para conservarlos igual, define `BORRAR_DATOS_TRAS_CIERRE_INSEGURO=false` en la
+  terminal o, con Docker, en el archivo `.env`.
+
+## Documentación
+
+- [Documento de la entrega 2](docs/Obligatorio2-Edison.pdf) (PDF) y su [fuente editable](docs/Obligatorio2-Edison.docx) (Word).
+- [Notas de trabajo de la entrega 2](docs/obligatorio-2.md).
+- [Especificación del protocolo](docs/protocolo.md).
+- [Diagramas PlantUML](docs/uml/).

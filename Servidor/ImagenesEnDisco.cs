@@ -1,4 +1,5 @@
 using Common;
+using Servidor.Dominio.Servicios;
 
 namespace Servidor;
 
@@ -12,8 +13,19 @@ internal sealed class AlmacenDeImagenesException : Exception
     }
 }
 
-internal sealed class ImagenesEnDisco
+internal sealed class ImagenesEnDisco : IImagenesDeModelos
 {
+    private const string NoSePudoGuardar =
+        "No se pudo guardar la imagen en el servidor. Intente nuevamente.";
+
+    // Los FileStream se abren con useAsync: true, así ReadAsync/WriteAsync son I/O asincrónico real.
+    private const int TamañoDeBuffer = 4096;
+    private const int SinBuffer = 0;
+    private const string SufijoTemporal = ".tmp";
+    // Distinto del de los temporales de subida: estos no se borran al arrancar, porque si el proceso
+    // murió en medio de una baja no se sabe si la base llegó a confirmarla.
+    private const string SufijoDeBaja = ".baja";
+
     private static readonly string[] ExtensionesPermitidas = { ".png", ".jpg", ".jpeg" };
 
     // Windows no permite estos nombres de archivo ni siquiera con extensión.
@@ -64,25 +76,25 @@ internal sealed class ImagenesEnDisco
         return nombre;
     }
 
-    public void Guardar(string nombreArchivo, Stream contenido)
+    // El contenido lo escribe quien llama, directo sobre el archivo: en la subida, la sesión a
+    // medida que llegan las partes. Así la imagen nunca se junta entera en memoria.
+    public async Task GuardarAsync(string nombreArchivo, Func<Stream, Task> escribirContenido)
     {
         string ruta = RutaDe(nombreArchivo);
         // Se escribe a un .tmp y luego se mueve, para no dejar una imagen a medias si falla la copia.
-        string rutaTemporal = ruta + ".tmp";
+        string rutaTemporal = ruta + SufijoTemporal;
         try
         {
-            using (FileStream destino = File.Create(rutaTemporal))
+            await using (FileStream destino = CrearTemporal(rutaTemporal))
             {
-                contenido.CopyTo(destino);
+                await EscribirContenidoAsync(destino, escribirContenido);
             }
 
-            File.Move(rutaTemporal, ruta, overwrite: true);
+            Mover(rutaTemporal, ruta);
         }
-        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        finally
         {
-            IntentarEliminarTemporal(rutaTemporal);
-            throw new AlmacenDeImagenesException(
-                "No se pudo guardar la imagen en el servidor. Intente nuevamente.", excepcion);
+            IntentarBorrarArchivo(rutaTemporal);
         }
     }
 
@@ -92,7 +104,8 @@ internal sealed class ImagenesEnDisco
         {
             // FileShare.Delete permite borrar la imagen mientras otro cliente todavía la descarga.
             return new FileStream(
-                RutaDe(nombreArchivo), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                RutaDe(nombreArchivo), FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, TamañoDeBuffer, useAsync: true);
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
@@ -120,6 +133,176 @@ internal sealed class ImagenesEnDisco
         }
     }
 
+    // Apartar es renombrar: es atómico y no copia nada, así la imagen sigue entera hasta saber si la
+    // baja se confirmó en la base.
+    public void Apartar(string nombreArchivo)
+    {
+        if (nombreArchivo.Length == 0)
+        {
+            return;
+        }
+
+        string ruta = RutaDe(nombreArchivo);
+        try
+        {
+            // Sin File.Exists: también se rechazan referencias ausentes o inaccesibles. Nunca se
+            // sobrescribe una copia recuperable de una baja anterior.
+            File.Move(ruta, ruta + SufijoDeBaja, overwrite: false);
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            throw new AlmacenDeImagenesException("No se pudo eliminar la imagen del servidor.", excepcion);
+        }
+    }
+
+    public bool Descartar(string nombreArchivo)
+    {
+        if (nombreArchivo.Length == 0)
+        {
+            return true;
+        }
+
+        string apartada = RutaDe(nombreArchivo) + SufijoDeBaja;
+        try
+        {
+            File.Delete(apartada);
+            return true;
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            // El DELETE ya se confirmó: se conserva el .baja y se informa la limpieza pendiente.
+            Console.Error.WriteLine(
+                $"Limpieza pendiente de la imagen apartada '{apartada}'; se reintenta al arrancar: {excepcion.Message}");
+            return false;
+        }
+    }
+
+    public bool Restaurar(string nombreArchivo)
+    {
+        if (nombreArchivo.Length == 0)
+        {
+            return true;
+        }
+
+        string ruta = RutaDe(nombreArchivo);
+        string apartada = ruta + SufijoDeBaja;
+        try
+        {
+            if (File.Exists(ruta))
+            {
+                if (!File.Exists(apartada))
+                {
+                    return true; // Ya estaba restaurada.
+                }
+
+                // No se puede decidir qué copia es válida: no se sobrescribe ni se borra ninguna.
+                Console.Error.WriteLine(
+                    $"Conflicto de imagen '{nombreArchivo}': existen el original y su .baja; se conservan para revisión.");
+                return false;
+            }
+
+            File.Move(apartada, ruta, overwrite: false);
+            return true;
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(
+                $"Restauración pendiente de la imagen '{nombreArchivo}'; se reintenta al arrancar: {excepcion.Message}");
+            return false;
+        }
+    }
+
+    // Corre antes de aceptar clientes, así ninguna subida o baja está en curso mientras tanto.
+    public void Reconciliar(IReadOnlySet<string> imagenesEnUso)
+    {
+        // Un bind mount de Windows puede ignorar mayúsculas aunque el servidor corra en Linux.
+        HashSet<string> enUso = new(imagenesEnUso, ComparadorDelDirectorio());
+        foreach (string ruta in Directory.EnumerateFiles(_directorio))
+        {
+            string nombre = Path.GetFileName(ruta);
+            if (enUso.Contains(nombre))
+            {
+                continue;
+            }
+
+            if (nombre.EndsWith(SufijoDeBaja, StringComparison.Ordinal))
+            {
+                ResolverBajaInterrumpida(nombre[..^SufijoDeBaja.Length], enUso);
+            }
+            else
+            {
+                Console.WriteLine($"Se borra la imagen '{nombre}': ningún modelo la usa.");
+                IntentarBorrarArchivo(ruta);
+            }
+        }
+
+        foreach (string nombre in enUso)
+        {
+            if (!File.Exists(RutaDe(nombre)))
+            {
+                Console.Error.WriteLine(
+                    $"La imagen referenciada '{nombre}' no está disponible. Revise permisos o restaure una copia; se conserva su referencia.");
+            }
+        }
+    }
+
+    // Arranque después de un cierre inseguro, con la base ya vacía: ningún archivo tiene dueño.
+    // Devuelve cuántos no se pudieron borrar.
+    public int BorrarTodas()
+    {
+        int sinBorrar = 0;
+        foreach (string ruta in Directory.EnumerateFiles(_directorio))
+        {
+            if (!IntentarBorrarArchivo(ruta))
+            {
+                sinBorrar++;
+            }
+        }
+
+        return sinBorrar;
+    }
+
+    // Si el modelo sigue apuntando a la imagen, la baja no llegó a confirmarse y se restaura; si no,
+    // la baja se confirmó y la imagen apartada ya no le sirve a nadie.
+    private void ResolverBajaInterrumpida(string nombreOriginal, IReadOnlySet<string> imagenesEnUso)
+    {
+        if (imagenesEnUso.Contains(nombreOriginal))
+        {
+            Restaurar(nombreOriginal);
+        }
+        else
+        {
+            Descartar(nombreOriginal);
+        }
+    }
+
+    private StringComparer ComparadorDelDirectorio()
+    {
+        string nombre = $".edison-{Guid.NewGuid():N}.tmp";
+        string ruta = RutaDe(nombre);
+        bool creada = false;
+        try
+        {
+            using FileStream prueba = new(ruta, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            creada = true;
+            return File.Exists(RutaDe(nombre.ToUpperInvariant()))
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            // Sin permisos para comprobarlo se prefiere conservar una posible copia antes que
+            // borrar una imagen válida. La limpieza puede requerir revisión al recuperar el disco.
+            Console.Error.WriteLine(
+                $"No se pudo comprobar la sensibilidad a mayúsculas del directorio; se conserva ante dudas: {excepcion.Message}");
+            return StringComparer.OrdinalIgnoreCase;
+        }
+        finally
+        {
+            if (creada) IntentarBorrarArchivo(ruta);
+        }
+    }
+
     private string RutaDe(string nombreArchivo)
     {
         string ruta = Path.GetFullPath(Path.Combine(_directorio, nombreArchivo));
@@ -139,18 +322,62 @@ internal sealed class ImagenesEnDisco
         }
     }
 
-    private static void IntentarEliminarTemporal(string rutaTemporal)
+    private static FileStream CrearTemporal(string rutaTemporal)
     {
         try
         {
-            if (File.Exists(rutaTemporal))
-            {
-                File.Delete(rutaTemporal);
-            }
+            // Sin buffer: las partes ya llegan de a 32 KiB, y así una falla del disco aparece en la
+            // escritura de esa parte, donde se la atrapa, y no recién al cerrar el archivo.
+            return new FileStream(
+                rutaTemporal, FileMode.Create, FileAccess.Write, FileShare.None,
+                SinBuffer, useAsync: true);
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine($"No se pudo limpiar el archivo temporal '{rutaTemporal}': {excepcion}");
+            throw new AlmacenDeImagenesException(NoSePudoGuardar, excepcion);
+        }
+    }
+
+    // Solo una falla del disco se informa como error del almacén. Un corte de red a mitad de la
+    // subida sigue de largo, porque esa conexión ya no puede recibir una respuesta.
+    private static async Task EscribirContenidoAsync(
+        Stream destino, Func<Stream, Task> escribirContenido)
+    {
+        try
+        {
+            await escribirContenido(destino);
+        }
+        catch (ArchivoLocalException excepcion)
+        {
+            throw new AlmacenDeImagenesException(NoSePudoGuardar, excepcion);
+        }
+    }
+
+    private static void Mover(string rutaTemporal, string ruta)
+    {
+        try
+        {
+            File.Move(rutaTemporal, ruta, overwrite: true);
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            throw new AlmacenDeImagenesException(NoSePudoGuardar, excepcion);
+        }
+    }
+
+    // Limpieza de mejor esfuerzo (temporales e imágenes sin uso): una falla solo se registra.
+    private static bool IntentarBorrarArchivo(string ruta)
+    {
+        try
+        {
+            // Delete ya tolera un archivo ausente; Exists podría ocultar un error de permisos.
+            File.Delete(ruta);
+            return true;
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"No se pudo borrar el archivo '{ruta}': {excepcion.Message}");
+            return false;
         }
     }
 }

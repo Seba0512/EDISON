@@ -1,5 +1,6 @@
 using Servidor.Dominio.Entidades;
 using Servidor.Dominio.Excepciones;
+using Servidor.Dominio.Repositorios;
 
 namespace Servidor.Dominio.Servicios;
 
@@ -13,37 +14,54 @@ public sealed record FiltroDeModelos(
     public static FiltroDeModelos SinFiltros => new(null, null, null, null, null);
 }
 
-// Catálogo de modelos: alta, modificación, baja, búsqueda, consulta e imagen.
+// Catálogo de modelos: alta, modificación, baja, búsqueda, consulta e imagen. Cada operación
+// toma el candado global y dentro lee, valida y guarda, así dos clientes no se pisan.
 public class ServicioDeModelos
 {
-    private readonly EstadoEnMemoria _estado;
+    private readonly IRepositorioDeModelos _modelos;
+    private readonly IRepositorioDeReservas _reservas;
+    private readonly CandadoGlobal _candado;
+    private readonly IImagenesDeModelos _imagenes;
 
-    public ServicioDeModelos(EstadoEnMemoria estado)
+    public ServicioDeModelos(
+        IRepositorioDeModelos modelos,
+        IRepositorioDeReservas reservas,
+        CandadoGlobal candado,
+        IImagenesDeModelos imagenes)
     {
-        _estado = estado;
+        _modelos = modelos;
+        _reservas = reservas;
+        _candado = candado;
+        _imagenes = imagenes;
     }
 
-    public void AltaDeModelo(FichaDeModelo ficha, Usuario creador)
+    public async Task AltaDeModeloAsync(FichaDeModelo ficha, Usuario creador)
     {
         ExigirFechaDeEntregaFutura(ficha.Datos.FechaEntregaPrometida);
         VehiculoModelo modelo = new VehiculoModelo(ficha, creador);
-        lock (_estado.Candado)
+        await _candado.TomarAsync();
+        try
         {
-            if (_estado.Modelos.ContainsKey(modelo.Nombre))
+            if (await _modelos.BuscarPorNombreAsync(modelo.Nombre) is not null)
             {
                 throw new DominioException($"Ya existe un modelo llamado {modelo.Nombre}");
             }
 
-            _estado.Modelos.Add(modelo.Nombre, modelo);
-            creador.Registrar(Actividad.ModeloCreado(ficha.Nombre));
+            await _modelos.AgregarAsync(
+                modelo, Actividad.ModeloCreado(ficha.Nombre), creador.NombreUsuario);
+        }
+        finally
+        {
+            _candado.Liberar();
         }
     }
 
-    public void ModificarModelo(FichaDeModelo ficha, Usuario solicitante)
+    public async Task ModificarModeloAsync(FichaDeModelo ficha, Usuario solicitante)
     {
-        lock (_estado.Candado)
+        await _candado.TomarAsync();
+        try
         {
-            VehiculoModelo modelo = _estado.ObtenerModelo(ficha.Nombre);
+            VehiculoModelo modelo = await _modelos.ObtenerAsync(ficha.Nombre);
             // Solo se exige futura si la fecha efectivamente cambió, para permitir la edición tardía
             // de otros campos de un modelo cuya fecha ya venció.
             if (ficha.Datos.FechaEntregaPrometida.Date != modelo.FechaEntregaVigente.Date)
@@ -52,78 +70,131 @@ public class ServicioDeModelos
             }
 
             modelo.ModificarDatos(
-                ficha, solicitante, _estado.ContarConfirmadas(modelo), _estado.ContarActivas(modelo));
-            solicitante.Registrar(Actividad.ModeloModificado(ficha.Nombre));
+                ficha,
+                solicitante,
+                await _reservas.ContarConfirmadasAsync(modelo.Id),
+                await _reservas.ContarActivasAsync(modelo.Id));
+            await _modelos.ActualizarAsync(
+                modelo, Actividad.ModeloModificado(ficha.Nombre), solicitante.NombreUsuario);
+        }
+        finally
+        {
+            _candado.Liberar();
         }
     }
 
-    // Se valida y bloquea el modelo bajo el candado; el archivo se borra fuera de él.
-    // Solo después se quita el modelo y se registra la baja en el historial.
-    public void EliminarModelo(string nombreModelo, Usuario solicitante, Action<string> eliminarImagen)
+    // La imagen se aparta antes del DELETE y se descarta después de confirmar. Si no se puede
+    // apartar, no se toca la base; si el DELETE falla, se intenta restaurar conservando el error SQL.
+    // False significa que el modelo YA se eliminó, pero su limpieza física sigue pendiente.
+    // MySQL y disco no son una única transacción.
+    public async Task<bool> EliminarModeloAsync(string nombreModelo, Usuario solicitante)
     {
-        VehiculoModelo modelo;
-        string nombreArchivoImagen;
-        lock (_estado.Candado)
-        {
-            modelo = _estado.ObtenerModelo(nombreModelo);
-            nombreArchivoImagen =
-                modelo.MarcarComoEliminado(solicitante, _estado.ContarActivas(modelo));
-        }
-
+        await _candado.TomarAsync();
         try
         {
-            eliminarImagen(nombreArchivoImagen);
+            VehiculoModelo modelo = await _modelos.ObtenerAsync(nombreModelo);
+            string nombreArchivoImagen =
+                modelo.ValidarBaja(solicitante, await _reservas.ContarActivasAsync(modelo.Id));
+            _imagenes.Apartar(nombreArchivoImagen);
+            await EliminarConImagenApartadaAsync(modelo, nombreArchivoImagen, solicitante);
+            return _imagenes.Descartar(nombreArchivoImagen);
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
+    private async Task EliminarConImagenApartadaAsync(
+        VehiculoModelo modelo, string nombreArchivoImagen, Usuario solicitante)
+    {
+        try
+        {
+            await _modelos.EliminarAsync(
+                modelo, Actividad.ModeloEliminado(modelo.Nombre), solicitante.NombreUsuario);
         }
         catch
         {
-            lock (_estado.Candado)
+            if (!_imagenes.Restaurar(nombreArchivoImagen))
             {
-                modelo.RestaurarTrasBajaFallida();
+                Console.Error.WriteLine(
+                    $"No se pudo completar la restauración tras el error de baja de '{modelo.Nombre}'. " +
+                    "Se conserva la imagen apartada para reconciliar con MySQL al arrancar.");
             }
 
             throw;
         }
-
-        lock (_estado.Candado)
-        {
-            _estado.Modelos.Remove(modelo.Nombre);
-            solicitante.Registrar(Actividad.ModeloEliminado(modelo.Nombre));
-        }
     }
 
     // Devuelve el nombre de la imagen reemplazada para que la capa de arriba borre el archivo viejo.
-    public string CambiarImagenDeModelo(
+    public async Task<string> CambiarImagenDeModeloAsync(
         string nombreModelo, string nuevoNombreArchivoImagen, Usuario solicitante)
     {
-        lock (_estado.Candado)
+        await _candado.TomarAsync();
+        try
         {
-            VehiculoModelo modelo = _estado.ObtenerModelo(nombreModelo);
+            VehiculoModelo modelo = await _modelos.ObtenerAsync(nombreModelo);
             string nombreArchivoAnterior = modelo.CambiarImagen(
-                solicitante, nuevoNombreArchivoImagen, _estado.ContarConfirmadas(modelo));
-            solicitante.Registrar(Actividad.ModeloModificado(modelo.Nombre));
+                solicitante,
+                nuevoNombreArchivoImagen,
+                await _reservas.ContarConfirmadasAsync(modelo.Id));
+            await _modelos.ActualizarAsync(
+                modelo, Actividad.ModeloModificado(modelo.Nombre), solicitante.NombreUsuario);
             return nombreArchivoAnterior;
+        }
+        finally
+        {
+            _candado.Liberar();
         }
     }
 
-    public IReadOnlyList<LecturaDeModelo> Buscar(FiltroDeModelos filtro)
+    // Al arrancar: la base dice qué imágenes están en uso y la carpeta se ajusta a eso. Cubre lo que
+    // pudo quedar desparejo tras un cierre forzado o un commit de resultado incierto.
+    public async Task ReconciliarImagenesAsync()
     {
-        lock (_estado.Candado)
+        await _candado.TomarAsync();
+        try
         {
-            return _estado.Modelos.Values
-                .Where(modelo => !modelo.EstaEliminado)
-                .Select(modelo => modelo.TomarLectura(_estado.ContarConfirmadas(modelo)))
+            HashSet<string> enUso = (await _modelos.ListarAsync())
+                .Select(item => item.Modelo.Datos.NombreArchivoImagen)
+                .Where(nombre => nombre.Length > 0)
+                .ToHashSet();
+            _imagenes.Reconciliar(enUso);
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
+    public async Task<IReadOnlyList<LecturaDeModelo>> BuscarAsync(FiltroDeModelos filtro)
+    {
+        await _candado.TomarAsync();
+        try
+        {
+            return (await _modelos.ListarAsync())
+                .Select(item => item.Modelo.TomarLectura(item.Confirmadas))
                 .Where(modelo => modelo.TieneUnidadDisponible)
                 .Where(modelo => Cumple(modelo, filtro))
                 .ToList();
         }
+        finally
+        {
+            _candado.Liberar();
+        }
     }
 
-    public LecturaDeModelo ConsultarLectura(string nombreModelo)
+    public async Task<LecturaDeModelo> ConsultarLecturaAsync(string nombreModelo)
     {
-        lock (_estado.Candado)
+        await _candado.TomarAsync();
+        try
         {
-            VehiculoModelo modelo = _estado.ObtenerModelo(nombreModelo);
-            return modelo.TomarLectura(_estado.ContarConfirmadas(modelo));
+            VehiculoModelo modelo = await _modelos.ObtenerAsync(nombreModelo);
+            return modelo.TomarLectura(await _reservas.ContarConfirmadasAsync(modelo.Id));
+        }
+        finally
+        {
+            _candado.Liberar();
         }
     }
 

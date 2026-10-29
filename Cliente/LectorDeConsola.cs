@@ -12,41 +12,34 @@ internal static class LectorDeConsola
     private const char Bom = '\uFEFF';
     private const string Afirmacion = "s";
 
+    // Las mismas que acepta el servidor: se repiten acá para avisar antes de crear el modelo.
+    private static readonly HashSet<string> ExtensionesDeImagen =
+        new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg" };
+
     public static int? LeerOpcion(int cantidadDeOpciones)
     {
         Consola.Prompt("Ingrese opción: ");
-        while (true)
+        string? entrada = LeerLinea();
+        while (entrada is not null && !EsOpcion(entrada, cantidadDeOpciones))
         {
-            string? entrada = LeerLinea();
-            if (entrada is null)
-                return null;
-            if (int.TryParse(entrada, out int opcion) && opcion >= 1 && opcion <= cantidadDeOpciones)
-                return opcion - 1;
-
             Consola.Error($"Ingrese un número entre 1 y {cantidadDeOpciones}.");
             Consola.Prompt("Ingrese opción válida: ");
+            entrada = LeerLinea();
         }
+
+        return entrada is null ? null : int.Parse(entrada) - 1;
     }
 
     public static string? LeerTexto(string mensaje, Func<string, string?>? validar = null)
     {
         Consola.Info(mensaje);
-        while (true)
+        string? texto;
+        do
         {
-            string? entrada = LeerLinea();
-            if (entrada is null)
-                return null;
+            texto = LeerLinea()?.Trim();
+        } while (texto is not null && !EsTextoAceptable(texto, validar));
 
-            string texto = entrada.Trim();
-            if (texto.Length == 0)
-            {
-                Consola.Error("El texto no puede estar vacío.");
-                continue;
-            }
-
-            if (EsAceptable(texto, validar))
-                return texto;
-        }
+        return texto;
     }
 
     // Enter vacío omite el campo. Se devuelve el valor junto con el aviso de entrada agotada,
@@ -55,19 +48,16 @@ internal static class LectorDeConsola
         string mensaje, Func<string, string?>? validar = null)
     {
         Consola.Info(mensaje);
-        while (true)
+        string? texto;
+        do
         {
-            string? entrada = LeerLinea();
-            if (entrada is null)
-                return (true, null);
+            texto = LeerLinea()?.Trim();
+        } while (texto is { Length: > 0 } && !EsAceptable(texto, validar));
 
-            string texto = entrada.Trim();
-            if (texto.Length == 0)
-                return (false, null);
+        if (texto is null)
+            return (true, null);
 
-            if (EsAceptable(texto, validar))
-                return (false, texto);
-        }
+        return (false, texto.Length == 0 ? null : texto);
     }
 
     public static decimal? LeerDecimal(string mensaje, Func<decimal, string?>? validar = null)
@@ -150,35 +140,52 @@ internal static class LectorDeConsola
         if (!Confirmar("¿Desea subir una imagen para el modelo? (s/n):"))
             return null;
 
-        string? rutaArchivo = LeerTexto("Ruta local del archivo de imagen:");
-        if (rutaArchivo is null)
-            return null;
-
-        rutaArchivo = SinComillas(rutaArchivo);
-        if (!File.Exists(rutaArchivo))
+        string? rutaArchivo;
+        string? error;
+        do
         {
-            Consola.Error($"No se encontró el archivo '{rutaArchivo}'.");
-            return null;
-        }
+            (bool cancelada, rutaArchivo) =
+                LeerTextoOpcional("Ruta local del archivo de imagen (Enter para omitir):");
+            if (cancelada || rutaArchivo is null)
+                return null;
 
-        // El nombre del archivo viaja como campo del mensaje: con un '#' el cliente no podría armarlo.
-        if (Validaciones.SinSeparador(Path.GetFileName(rutaArchivo)) is string error)
-        {
-            Consola.Error(error);
-            return null;
-        }
+            rutaArchivo = SinComillas(rutaArchivo);
+            error = ErrorDeArchivoDeImagen(rutaArchivo);
+            if (error is not null)
+                Consola.Error(error);
+        } while (error is not null);
 
         return rutaArchivo;
     }
 
+    // Se valida antes de crear el modelo: si el archivo no sirve, el usuario lo corrige en el momento
+    // en vez de enterarse cuando el modelo ya se creó sin imagen.
+    private static string? ErrorDeArchivoDeImagen(string rutaArchivo)
+    {
+        if (!File.Exists(rutaArchivo))
+            return $"No se encontró el archivo '{rutaArchivo}'.";
+
+        // El nombre del archivo viaja como campo del mensaje: con un '#' el cliente no podría armarlo.
+        if (Validaciones.SinSeparador(Path.GetFileName(rutaArchivo)) is string error)
+            return error;
+
+        if (!ExtensionesDeImagen.Contains(Path.GetExtension(rutaArchivo)))
+            return "La imagen tiene que ser .png, .jpg o .jpeg.";
+
+        long largo = new FileInfo(rutaArchivo).Length;
+        return largo is 0 or > Limites.LargoMaximoDeArchivo
+            ? $"La imagen tiene que pesar entre 1 y {Limites.LargoMaximoDeArchivo} bytes."
+            : null;
+    }
+
     // La ruta viene de PreguntarRutaDeImagen: null significa que no se ofreció o se rechazó la imagen.
-    public static void SubirImagenSiHayRuta(
+    public static async Task SubirImagenSiHayRutaAsync(
         ConexionConServidor conexion, string nombreModelo, string? rutaArchivo)
     {
         if (rutaArchivo is null)
             return;
 
-        Consola.Exito(conexion.SubirImagen(nombreModelo, rutaArchivo));
+        Consola.Exito(await conexion.SubirImagenAsync(nombreModelo, rutaArchivo));
     }
 
     public static void EsperarEnter()
@@ -214,31 +221,32 @@ internal static class LectorDeConsola
     private static T? LeerConvertido<T>(
         string mensaje, Func<string, T> convertir, Func<T, string?>? validar) where T : struct
     {
-        while (true)
+        string? texto;
+        T? valor = null;
+        do
         {
-            string? texto = LeerTexto(mensaje);
-            if (texto is null)
-                return null;
+            texto = LeerTexto(mensaje);
+            if (texto is not null && Convertido(texto, convertir) is T convertido)
+                valor = EsAceptable(convertido, validar) ? convertido : null;
+        } while (texto is not null && valor is null);
 
-            if (Convertido(texto, convertir) is T valor && EsAceptable(valor, validar))
-                return valor;
-        }
+        return valor;
     }
 
     private static (bool Cancelada, T? Valor) LeerConvertidoOpcional<T>(
         string mensaje, Func<string, T> convertir) where T : struct
     {
-        while (true)
+        bool cancelada;
+        string? texto;
+        T? valor = null;
+        do
         {
-            (bool cancelada, string? texto) = LeerTextoOpcional(mensaje);
-            if (cancelada)
-                return (true, null);
-            if (texto is null)
-                return (false, null);
+            (cancelada, texto) = LeerTextoOpcional(mensaje);
+            if (texto is not null)
+                valor = Convertido(texto, convertir);
+        } while (texto is not null && valor is null);
 
-            if (Convertido(texto, convertir) is T valor)
-                return (false, valor);
-        }
+        return (cancelada, valor);
     }
 
     // Un formato inválido no cancela nada: se avisa y se vuelve a pedir el mismo campo.
@@ -265,24 +273,38 @@ internal static class LectorDeConsola
         return false;
     }
 
+    // Un texto vacío nunca es aceptable: se avisa y se vuelve a pedir, como ante cualquier error.
+    private static bool EsTextoAceptable(string texto, Func<string, string?>? validar)
+    {
+        if (texto.Length > 0)
+            return EsAceptable(texto, validar);
+
+        Consola.Error("El texto no puede estar vacío.");
+        return false;
+    }
+
+    private static bool EsOpcion(string entrada, int cantidadDeOpciones)
+        => int.TryParse(entrada, out int opcion) && opcion >= 1 && opcion <= cantidadDeOpciones;
+
     private static string? LeerClave(string mensaje, Func<string, string?>? validar)
     {
         Consola.Info(mensaje);
-        while (true)
+        string? clave;
+        do
         {
-            string? clave = LeerClaveEnmascarada();
-            if (clave is null)
-                return null;
+            clave = LeerClaveEnmascarada();
+        } while (clave is not null && !EsClaveAceptable(clave, validar));
 
-            if (string.IsNullOrWhiteSpace(clave))
-            {
-                Consola.Error("La clave no puede estar vacía.");
-                continue;
-            }
+        return clave;
+    }
 
-            if (EsAceptable(clave, validar))
-                return clave;
-        }
+    private static bool EsClaveAceptable(string clave, Func<string, string?>? validar)
+    {
+        if (!string.IsNullOrWhiteSpace(clave))
+            return EsAceptable(clave, validar);
+
+        Consola.Error("La clave no puede estar vacía.");
+        return false;
     }
 
     // Con entrada redirigida (por ejemplo, corrección automatizada por pipe) no hay
@@ -293,26 +315,29 @@ internal static class LectorDeConsola
             return LeerLinea();
 
         StringBuilder clave = new();
-        while (true)
+        ConsoleKeyInfo tecla = Console.ReadKey(intercept: true);
+        while (tecla.Key != ConsoleKey.Enter)
         {
-            ConsoleKeyInfo tecla = Console.ReadKey(intercept: true);
-            if (tecla.Key == ConsoleKey.Enter)
-            {
-                Console.WriteLine();
-                return clave.ToString();
-            }
+            AplicarTecla(clave, tecla);
+            tecla = Console.ReadKey(intercept: true);
+        }
 
-            if (tecla.Key == ConsoleKey.Backspace)
-            {
-                BorrarUnCaracter(clave);
-                continue;
-            }
+        Console.WriteLine();
+        return clave.ToString();
+    }
 
-            if (!char.IsControl(tecla.KeyChar))
-            {
-                clave.Append(tecla.KeyChar);
-                Console.Write('*');
-            }
+    private static void AplicarTecla(StringBuilder clave, ConsoleKeyInfo tecla)
+    {
+        if (tecla.Key == ConsoleKey.Backspace)
+        {
+            BorrarUnCaracter(clave);
+            return;
+        }
+
+        if (!char.IsControl(tecla.KeyChar))
+        {
+            clave.Append(tecla.KeyChar);
+            Console.Write('*');
         }
     }
 
@@ -321,7 +346,12 @@ internal static class LectorDeConsola
         if (clave.Length == 0)
             return;
 
-        clave.Length--;
+        // Un emoji ocupa dos char (un par de surrogates): borrar solo uno dejaría medio carácter, que
+        // después no se puede codificar en UTF-8.
+        bool terminaEnPar = clave.Length >= 2
+                            && char.IsLowSurrogate(clave[clave.Length - 1])
+                            && char.IsHighSurrogate(clave[clave.Length - 2]);
+        clave.Length -= terminaEnPar ? 2 : 1;
         Console.Write("\b \b");
     }
 
@@ -339,10 +369,12 @@ internal static class Validaciones
 {
     private const int LargoMinimoNombreUsuario = 3;
     private const int LargoMaximoNombreUsuario = 20;
+    private const string SeparadoresDeNombreDeUsuario = " .-_";
     private const int LargoMinimoClave = 4;
     private const int LargoMinimoNombreDeModelo = 2;
     private const int LargoMaximoNombreDeModelo = 60;
     private const int LargoMaximoDescripcion = 500;
+    private const decimal PrecioMaximo = 9_999_999_999m;
 
     // El '#' es el separador de campos del protocolo: dentro de un campo rompería el mensaje.
     public static string? SinSeparador(string texto)
@@ -355,10 +387,21 @@ internal static class Validaciones
         if (SinSeparador(texto) is string error)
             return error;
 
-        return texto.Length is < LargoMinimoNombreUsuario or > LargoMaximoNombreUsuario
-            ? $"El nombre de usuario debe tener entre {LargoMinimoNombreUsuario} y {LargoMaximoNombreUsuario} caracteres"
-            : null;
+        if (texto.Length is < LargoMinimoNombreUsuario or > LargoMaximoNombreUsuario)
+            return $"El nombre de usuario debe tener entre {LargoMinimoNombreUsuario} y {LargoMaximoNombreUsuario} caracteres";
+
+        // El servidor usa el nombre como carpeta de los comprobantes del usuario.
+        return TieneCaracteresDeNombreDeUsuario(texto)
+            ? null
+            : "El nombre de usuario solo puede tener letras, números, espacios, '.', '-' y '_', " +
+              "y tiene que empezar y terminar con una letra o un número";
     }
+
+    private static bool TieneCaracteresDeNombreDeUsuario(string texto)
+        => char.IsLetterOrDigit(texto[0])
+           && char.IsLetterOrDigit(texto[^1])
+           && texto.All(caracter => char.IsLetterOrDigit(caracter)
+                                    || SeparadoresDeNombreDeUsuario.Contains(caracter));
 
     public static string? Clave(string texto)
     {
@@ -392,9 +435,13 @@ internal static class Validaciones
 
     // El servidor redondea el precio a entero antes de exigir que sea mayor a cero.
     public static string? Precio(decimal valor)
-        => Math.Round(valor, 0, MidpointRounding.AwayFromZero) <= 0
-            ? "El precio debe ser mayor a cero"
-            : null;
+    {
+        decimal redondeado = Math.Round(valor, 0, MidpointRounding.AwayFromZero);
+        if (redondeado <= 0)
+            return "El precio debe ser mayor a cero";
+
+        return redondeado > PrecioMaximo ? $"El precio no puede superar {PrecioMaximo}" : null;
+    }
 
     public static string? FechaFutura(DateTime valor)
         => valor.Date <= DateTime.Today

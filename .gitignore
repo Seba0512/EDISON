@@ -33,3 +33,10 @@ Cliente/descargas/
 # Datos locales de ejecucion
 imagenes/
 descargas/
+comprobantes/
+
+# Docker: datos y configuración privada de cada entorno
+/datos/
+.env
+.env.*
+!.env.example
