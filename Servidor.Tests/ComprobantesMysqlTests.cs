@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using MySqlConnector;
 using Servidor;
 using Servidor.Dominio.Entidades;
@@ -29,6 +31,8 @@ internal static class ComprobantesMysqlTests
             case "--comprobantes-numeracion-reinicio": await NumeracionComprobantesTests.DespuesDeReinicio(Conexiones, Directorio); break;
             case "--comprobantes-migracion": await VerificarMigracion(); break;
             case "--comprobantes-mysql": await CasosMysql(); break;
+            case "--comprobantes-progreso": await ProbarProgreso(); break;
+            case "--comprobantes-publicacion-interrumpida": await PublicarAntesDelCursor(Guid.Parse(args[1])); break;
             case "--comprobantes-precision": await PrepararUsuario(); await ProbarPrecision(); break;
             case "--comprobantes-interrupcion": await WorkerInterrumpible(); break;
             case "--comprobantes-sembrar": await SembrarDocker(); break;
@@ -362,15 +366,195 @@ internal static class ComprobantesMysqlTests
 
     private static async Task ProbarUltimaUnidad()
     {
-        await using ContextoMysql e=new("stock");
-        await e.CrearModelo(stock:1);
-        Guid[] ids=await Task.WhenAll(e.Servicio.SolicitarReservaAsync(e.Nombre,e.Usuario),e.Servicio.SolicitarReservaAsync(e.Nombre,e.Usuario));
-        await e.Servicio.EsperarResolucionesEnCursoAsync(TimeSpan.FromSeconds(3));
-        Reserva[] reservas=await Task.WhenAll(ids.Select(async id=>(await e.Reservas.BuscarAsync(id))!));
-        Exigir(reservas.Count(r=>r.Estado==EstadoDeReserva.Confirmada)==1 && reservas.Count(r=>r.Estado==EstadoDeReserva.Rechazada)==1
-            && await e.Compras()==1,"La concurrencia no debe sobrepasar el stock");
-        Exigir(!File.Exists(Ruta(reservas.Single(r=>r.Estado==EstadoDeReserva.Rechazada))),"Una Rechazada no genera comprobante");
-        Console.WriteLine("PASS | regresión MySQL: dos reservas concurrentes por última unidad, una aprobación y un rechazo");
+        foreach (int clientes in new[] { 2, 5, 20 })
+        for (int ronda = 1; ronda <= 3; ronda++)
+        {
+            await using ContextoMysql e = new("stock");
+            await e.CrearModelo(stock: 1);
+            Guid[] ids = await Task.WhenAll(Enumerable.Range(0, clientes).Select(_ => e.Servicio.SolicitarReservaAsync(e.Nombre, e.Usuario)));
+            await e.Servicio.EsperarResolucionesEnCursoAsync(TimeSpan.FromSeconds(3));
+            Reserva[] reservas = await Task.WhenAll(ids.Select(async id => (await e.Reservas.BuscarAsync(id))!));
+            Exigir(reservas.Count(r => r.Estado == EstadoDeReserva.Confirmada) == 1
+                && reservas.Count(r => r.Estado == EstadoDeReserva.Rechazada) == clientes - 1 && await e.Compras() == 1,
+                "La concurrencia no debe sobrepasar el stock");
+            Exigir(reservas.Where(r => r.Estado == EstadoDeReserva.Rechazada).All(r => !File.Exists(Ruta(r))), "Una Rechazada no genera comprobante");
+            Console.WriteLine($"PASS | regresión MySQL: {clientes} clientes, ronda {ronda}, una Compra y {clientes - 1} rechazos");
+        }
+    }
+
+    private static async Task ProbarProgreso()
+    {
+        await PrepararUsuario();
+        await using ContextoMysql e = new("progreso");
+        await e.CrearModelo(stock: 15);
+        VehiculoModelo modelo = (await new MysqlRepositorioDeModelos(Conexiones).BuscarPorNombreAsync(e.Nombre))!;
+        async Task<Reserva> Aprobar(int indice)
+        {
+            Guid id = Guid.Parse($"00000000-0000-0000-0001-{indice:D12}");
+            DateTime fecha = new(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
+            Reserva r = Reserva.Restaurar(id, Autor, modelo.Id, e.Nombre, EstadoDeReserva.Pendiente, fecha, fecha);
+            await e.Reservas.AgregarAsync(r, Actividad.ReservaCreada(e.Nombre));
+            r.Confirmar(100);
+            await e.Reservas.ActualizarEstadoAsync(r, Actividad.Compra(e.Nombre));
+            return (await e.Reservas.BuscarAsync(id))!;
+        }
+        List<Reserva> filas = new();
+        for (int indice = 1; indice <= 10; indice++) filas.Add(await Aprobar(indice));
+        await e.Servicio.CancelarReservaAsync(filas[0].Id, e.Usuario);
+        Dictionary<Guid, string> originales = new();
+        foreach (Reserva r in filas)
+        {
+            await e.Disco.GenerarAsync(r.TomarDatosDeComprobante()!);
+            originales.Add(r.Id, Hash(Ruta(r)));
+        }
+        var validos = filas.Take(6).Select(r => (Ruta: Ruta(r), Fecha: File.GetLastWriteTimeUtc(Ruta(r)))).ToArray();
+        foreach (Reserva r in filas.Skip(6)) File.Delete(Ruta(r));
+        // El resto de las suites puede haber completado una vuelta anterior: este escenario empieza
+        // sin cursor, en su directorio y base descartables, para reproducir el prefijo lento.
+        File.Delete(Path.Combine(Directorio, RecuperacionDeComprobantes.NombreDeArchivo));
+        for (int ciclo = 1; ciclo <= 3; ciclo++)
+        {
+            string negocio = await SnapshotSql();
+            ComprobantesEnDisco disco = new(Directorio);
+            int examinados = 0;
+            int antes = filas.Count(r => File.Exists(Ruta(r)));
+            HashSet<Guid> lentos = filas.Select(r => r.Id).ToHashSet();
+            GeneradorDelegado generador = new(async (d, t) =>
+            {
+                examinados++;
+                if (lentos.Contains(d.IdReserva)) await Task.Delay(TimeSpan.FromSeconds(1), t);
+                await disco.GenerarAsync(d, t);
+            }, Directorio);
+            ServicioDeReservas servicio = new(new MysqlRepositorioDeReservas(Conexiones), new MysqlRepositorioDeModelos(Conexiones),
+                new CandadoGlobal(), generador, TimeSpan.Zero, CancellationToken.None);
+            Stopwatch reloj = Stopwatch.StartNew();
+            await servicio.RecuperarComprobantesAsync();
+            Exigir(await SnapshotSql() == negocio, "Todas las filas de usuarios, modelos, reservas, actividades y secuencias deben permanecer idénticas");
+            Exigir(reloj.Elapsed < TimeSpan.FromSeconds(7), "El arranque continúa acotado");
+            int despues = filas.Count(r => File.Exists(Ruta(r)));
+            Console.WriteLine($"PASS | progreso MySQL ciclo {ciclo}: examinados={examinados}, recuperados={despues - antes}, " +
+                $"pendientes={filas.Count - despues}, ms={reloj.ElapsedMilliseconds}, " +
+                $"cursor={await File.ReadAllTextAsync(Path.Combine(Directorio, RecuperacionDeComprobantes.NombreDeArchivo))}; SQL idéntico");
+            if (ciclo == 1)
+            {
+                // Una nueva aprobación ordena antes del cursor. Debe entrar al volver al principio.
+                Reserva nueva = await Aprobar(0);
+                Exigir(nueva.NumeroComprobante == 11, "La aprobación concurrente al avance continúa la secuencia");
+                filas.Add(nueva);
+                await disco.GenerarAsync(nueva.TomarDatosDeComprobante()!);
+                originales.Add(nueva.Id, Hash(Ruta(nueva)));
+                File.Delete(Ruta(nueva));
+            }
+        }
+        Exigir(filas.All(r => File.Exists(Ruta(r)) && Hash(Ruta(r)) == originales[r.Id])
+            && validos.All(v => File.GetLastWriteTimeUtc(v.Ruta) == v.Fecha), "Se recuperan todos con SHA-256 histórico y sin reescribir los válidos");
+        Reserva siguiente = await e.Aprobar();
+        Exigir(siguiente.NumeroComprobante == 12 && await e.Compras() == 12, "Recuperar no consume números ni duplica compras");
+
+        // Una consulta bloqueada se cancela de verdad en MySQL; no se confunde con un error de archivo.
+        string cursorAntes = await File.ReadAllTextAsync(Path.Combine(Directorio, RecuperacionDeComprobantes.NombreDeArchivo));
+        await using (MySqlConnection bloqueo = await Conexiones.AbrirAsync())
+        {
+            await using MySqlCommand cerrar = new("LOCK TABLES reservas WRITE", bloqueo);
+            await cerrar.ExecuteNonQueryAsync();
+            try
+            {
+                using CancellationTokenSource cierre = new(TimeSpan.FromMilliseconds(150));
+                await Pruebas.Excepcion<OperationCanceledException>(() => e.Servicio.RecuperarComprobantesAsync(cierre.Token));
+            }
+            finally
+            {
+                await using MySqlCommand abrir = new("UNLOCK TABLES", bloqueo);
+                await abrir.ExecuteNonQueryAsync();
+            }
+        }
+        Exigir(await File.ReadAllTextAsync(Path.Combine(Directorio, RecuperacionDeComprobantes.NombreDeArchivo)) == cursorAntes,
+            "Cancelar la consulta no avanza un recorrido que no empezó");
+        File.Delete(Ruta(filas[0]));
+        string antesDeVolver = await SnapshotSql();
+        await new ServicioDeReservas(new MysqlRepositorioDeReservas(Conexiones), new MysqlRepositorioDeModelos(Conexiones),
+            new CandadoGlobal(), new ComprobantesEnDisco(Directorio), TimeSpan.Zero, CancellationToken.None).RecuperarComprobantesAsync();
+        Exigir(Hash(Ruta(filas[0])) == originales[filas[0].Id] && await SnapshotSql() == antesDeVolver,
+            "La siguiente vuelta recupera una aprobación cancelada sin cambiar negocio");
+        await ProbarInterrupcionDelCursor(filas[0]);
+        Console.WriteLine("PASS | progreso MySQL: nuevas aprobaciones, numeración 012, cancelación SQL real, vuelta completa y snapshots SQL íntegros");
+    }
+
+    private static async Task PublicarAntesDelCursor(Guid id)
+    {
+        Reserva reserva = (await new MysqlRepositorioDeReservas(Conexiones).BuscarAsync(id))!;
+        ComprobantesEnDisco disco = new(Directorio);
+        await new RecuperacionDeComprobantes(Directorio).EjecutarAsync(new[] { reserva.TomarDatosDeComprobante()! }, async (d, t) =>
+        {
+            await disco.GenerarAsync(d, t);
+            await File.WriteAllTextAsync(Path.Combine(Directorio, "..", "publicacion-lista.txt"), "archivo publicado, cursor anterior", t);
+            await Task.Delay(Timeout.Infinite, t);
+        }, CancellationToken.None);
+    }
+
+    private static async Task ProbarInterrupcionDelCursor(Reserva reserva)
+    {
+        string marcador = Path.Combine(Directorio, "..", "publicacion-lista.txt");
+        string cursor = Path.Combine(Directorio, RecuperacionDeComprobantes.NombreDeArchivo);
+        string posicion = await File.ReadAllTextAsync(cursor);
+        string negocio = await SnapshotSql();
+        string hash = Hash(Ruta(reserva));
+        File.Delete(Ruta(reserva));
+        ProcessStartInfo inicio = new("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        inicio.ArgumentList.Add(typeof(ComprobantesMysqlTests).Assembly.Location);
+        inicio.ArgumentList.Add("--comprobantes-publicacion-interrumpida");
+        inicio.ArgumentList.Add(reserva.Id.ToString());
+        using Process hijo = Process.Start(inicio) ?? throw new Exception("No se inició el publicador de prueba");
+        Task<string> salida = hijo.StandardOutput.ReadToEndAsync();
+        Task<string> errores = hijo.StandardError.ReadToEndAsync();
+        try
+        {
+            Stopwatch reloj = Stopwatch.StartNew();
+            while (!File.Exists(marcador) && !hijo.HasExited && reloj.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(25);
+            Exigir(File.Exists(marcador), "No se alcanzó la publicación anterior al cursor");
+            hijo.Kill(entireProcessTree: true);
+            await hijo.WaitForExitAsync();
+        }
+        finally
+        {
+            if (!hijo.HasExited) { hijo.Kill(entireProcessTree: true); await hijo.WaitForExitAsync(); }
+            await salida;
+            await errores;
+            File.Delete(marcador);
+        }
+        DateTime fecha = File.GetLastWriteTimeUtc(Ruta(reserva));
+        Exigir(await File.ReadAllTextAsync(cursor) == posicion, "La interrupción debe conservar el cursor anterior");
+        await new ServicioDeReservas(new MysqlRepositorioDeReservas(Conexiones), new MysqlRepositorioDeModelos(Conexiones),
+            new CandadoGlobal(), new ComprobantesEnDisco(Directorio), TimeSpan.Zero, CancellationToken.None).RecuperarComprobantesAsync();
+        Exigir(Hash(Ruta(reserva)) == hash && File.GetLastWriteTimeUtc(Ruta(reserva)) == fecha && await SnapshotSql() == negocio,
+            "Repetir después de morir entre publicación y cursor no reescribe ni modifica negocio");
+        Console.WriteLine("PASS | proceso terminado entre archivo y cursor: reanudación idempotente y SQL íntegro");
+    }
+
+    private static async Task<string> SnapshotSql()
+    {
+        StringBuilder filas = new();
+        await using MySqlConnection conexion = await Conexiones.AbrirAsync();
+        foreach (var tabla in new[] { ("usuarios", "nombre"), ("modelos", "id"), ("reservas", "id"),
+                     ("actividades", "id"), ("secuencias_comprobantes", "usuario,nombre_modelo") })
+        {
+            filas.AppendLine(tabla.Item1);
+            await using MySqlCommand consulta = new($"SELECT * FROM {tabla.Item1} ORDER BY {tabla.Item2}", conexion);
+            await using MySqlDataReader lector = await consulta.ExecuteReaderAsync();
+            while (await lector.ReadAsync())
+            {
+                for (int i = 0; i < lector.FieldCount; i++)
+                {
+                    object valor = lector.GetValue(i);
+                    string texto = valor is byte[] bytes ? Convert.ToHexString(bytes)
+                        : valor is DateTime fecha ? fecha.ToString("O", CultureInfo.InvariantCulture)
+                        : Convert.ToString(valor, CultureInfo.InvariantCulture) ?? "NULL";
+                    filas.Append(texto.Length).Append(':').Append(texto);
+                }
+                filas.AppendLine();
+            }
+        }
+        return filas.ToString();
     }
 
     private static async Task ProbarUsuarioHistorico()
@@ -483,7 +667,7 @@ internal static class ComprobantesMysqlTests
         {
             Nombre="recibo_"+nombre+"_"+Guid.NewGuid().ToString("N")[..6];
             Usuario=usuario??new Usuario(Autor,"clave123");
-            Generador=new(Disco.GenerarAsync);
+            Generador=new(Disco.GenerarAsync,Directorio);
             CandadoGlobal candado=new();
             MysqlRepositorioDeModelos modelos=new(Conexiones);
             Servicio=new(Reservas,modelos,candado,Generador,plazo??TimeSpan.Zero,_apagado.Token);

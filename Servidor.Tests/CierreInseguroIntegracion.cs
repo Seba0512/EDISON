@@ -16,6 +16,11 @@ internal static class CierreInseguroIntegracion
         if (Environment.GetEnvironmentVariable("H04_AISLADO") != "SI")
             throw new Exception("Esta prueba requiere un servidor aislado y H04_AISLADO=SI");
         int puerto = int.Parse(args[1]);
+        if (args[0] == "--recuperacion-listo")
+        {
+            await EsperarServidor(puerto);
+            return 0;
+        }
         if (args[0] == "--recuperacion-cliente-real")
         {
             await ClienteDeConsola(puerto, args[2]);
@@ -29,9 +34,6 @@ internal static class CierreInseguroIntegracion
         await using ClienteRecuperacion cliente = await ClienteRecuperacion.Conectar(puerto);
         switch (args[0])
         {
-            case "--recuperacion-listo":
-                await cliente.Pedir(99, "", exigirOk: false);
-                break;
             case "--recuperacion-crear":
                 await cliente.Pedir(Comandos.Registrar, Mensajes.Unir(Autor, Clave));
                 await cliente.Login();
@@ -141,15 +143,39 @@ internal static class CierreInseguroIntegracion
         }
     }
 
+    private static async Task EsperarServidor(int puerto)
+    {
+        // El proxy de Docker puede aceptar TCP antes de que la aplicación termine de arrancar.
+        // Esperar una respuesta del protocolo evita declarar listo ese intervalo transitorio.
+        Stopwatch reloj = Stopwatch.StartNew();
+        Exception? ultimo = null;
+        while (reloj.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            try
+            {
+                await using ClienteRecuperacion cliente = await ClienteRecuperacion.Conectar(puerto, TimeSpan.FromSeconds(1));
+                await cliente.Pedir(99, "", exigirOk: false);
+                return;
+            }
+            catch (Exception error) when (error is IOException or SocketException or ConexionCerradaException or OperationCanceledException)
+            {
+                ultimo = error;
+                await Task.Delay(50);
+            }
+        }
+        throw new TimeoutException("El servidor no respondió al protocolo durante el arranque", ultimo);
+    }
+
     private sealed class ClienteRecuperacion : IAsyncDisposable
     {
         private readonly TcpClient _cliente = new();
-        private readonly CancellationTokenSource _limite = new(TimeSpan.FromSeconds(35));
+        private readonly CancellationTokenSource _limite;
         private readonly CodecDeTramas _codec = new();
         private NetworkStream Red => _cliente.GetStream();
-        public static async Task<ClienteRecuperacion> Conectar(int puerto)
+        private ClienteRecuperacion(TimeSpan limite) => _limite = new(limite);
+        public static async Task<ClienteRecuperacion> Conectar(int puerto, TimeSpan? limite = null)
         {
-            ClienteRecuperacion cliente = new();
+            ClienteRecuperacion cliente = new(limite ?? TimeSpan.FromSeconds(35));
             try { await cliente._cliente.ConnectAsync("127.0.0.1", puerto, cliente._limite.Token); return cliente; }
             catch { await cliente.DisposeAsync(); throw; }
         }

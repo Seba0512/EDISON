@@ -14,12 +14,14 @@ if (args.Length > 0 && args[0].StartsWith("--recuperacion-", StringComparison.Or
     return await CierreInseguroIntegracion.Ejecutar(args);
 if (args.Length > 0 && args[0].StartsWith("--comprobantes-", StringComparison.Ordinal))
     return await ComprobantesMysqlTests.Ejecutar(args);
-if (args.Length > 0) return await IntegracionMysql.Ejecutar(args);
+if (args.Length > 0 && args[0] != "--progreso") return await IntegracionMysql.Ejecutar(args);
 int fallidas = 0;
 int aprobadas = 0;
 int omitidas = 0;
-foreach (var prueba in Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(NumeracionComprobantesTests.Casos())
-             .Concat(CierreInseguroTests.Casos()))
+IEnumerable<Prueba> casos = args.Length > 0 ? RecuperacionComprobantesTests.Casos()
+    : Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(NumeracionComprobantesTests.Casos())
+        .Concat(CierreInseguroTests.Casos()).Concat(RecuperacionComprobantesTests.Casos());
+foreach (var prueba in casos)
 {
     if (prueba.SoloWindows && !OperatingSystem.IsWindows())
     {
@@ -30,7 +32,7 @@ foreach (var prueba in Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(
 
     try
     {
-        await prueba.Ejecutar().WaitAsync(TimeSpan.FromSeconds(15));
+        await prueba.Ejecutar().WaitAsync(TimeSpan.FromSeconds(prueba.SegundosMaximos));
         Console.WriteLine($"PASS | {prueba.Nombre}");
         aprobadas++;
     }
@@ -43,7 +45,7 @@ foreach (var prueba in Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(
 Console.WriteLine($"RESULTADO | PASS={aprobadas} FAIL={fallidas} NO_APLICA={omitidas}");
 return fallidas == 0 ? 0 : 1;
 
-internal sealed record Prueba(string Nombre, Func<Task> Ejecutar, bool SoloWindows = false);
+internal sealed record Prueba(string Nombre, Func<Task> Ejecutar, bool SoloWindows = false, int SegundosMaximos = 15);
 
 internal static class Pruebas
 {
@@ -381,7 +383,7 @@ internal static class Pruebas
     private static FileStream Bloquear(string ruta) => new(ruta, FileMode.Open, FileAccess.Read, FileShare.None);
     private static TaskCompletionSource Señal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal static void Exigir(bool cumple, string mensaje) { if (!cumple) throw new Exception(mensaje); }
-    private static async Task<Exception> Excepcion<T>(Func<Task> accion) where T : Exception
+    internal static async Task<Exception> Excepcion<T>(Func<Task> accion) where T : Exception
     {
         try { await accion(); }
         catch (T error) { return error; }
@@ -482,6 +484,7 @@ internal sealed class ReservasDePrueba : IRepositorioDeReservas
 internal sealed class ComprobantesDePrueba : IGeneradorDeComprobantes
 {
     public Task GenerarAsync(DatosDeComprobante comprobante, CancellationToken token = default) => Task.CompletedTask;
+    public Task RecuperarAsync(IReadOnlyList<DatosDeComprobante> comprobantes, CancellationToken token = default) => Task.CompletedTask;
 }
 
 internal sealed class Canal : IAsyncDisposable

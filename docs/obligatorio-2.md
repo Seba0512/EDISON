@@ -186,8 +186,32 @@ También puede recuperar el de una aprobación cancelada posteriormente. Los arc
 se conservan. Si su contenido difiere del esperado, se informa para revisarlo.
 
 No se inventan datos para reservas antiguas que no tengan suficiente información histórica.
-La recuperación tiene un tiempo limitado de cinco segundos. Si no alcanza o el almacenamiento
-sigue fallando, queda informada y se vuelve a intentar en el siguiente arranque.
+La recuperación dispone de cinco segundos por arranque, incluidos la consulta y los archivos.
+Ordena los datos de aprobación por el ID único de reserva y recorre circularmente el conjunto:
+empieza después del cursor guardado y vuelve al principio, como máximo una vuelta por ejecución.
+Así también alcanza aprobaciones nuevas, aunque ordenen antes del cursor o se haya eliminado
+la reserva que este identificaba. No depende del orden devuelto por SQL ni de fechas empatadas.
+
+Después de terminar cada intento, guarda el ID en `.recuperacion-comprobantes`, dentro del
+directorio de comprobantes. Escribe y vacía un temporal antes de reemplazar ese archivo en el
+mismo directorio. Un proceso interrumpido antes del reemplazo puede repetir el último intento;
+los comprobantes se publican sin sobrescribir. Un cursor inválido se informa y se reemplaza al
+avanzar; un temporal no publicado no se usa como cursor. Un error de lectura o guardado detiene
+la recuperación y se informa, pero el servidor puede seguir iniciando y atender clientes.
+
+Si se interrumpe un comprobante después de avanzar con otros, el siguiente arranque lo intenta
+primero con el presupuesto completo. Si un comprobante agota por sí solo ese presupuesto,
+se espera su cancelación y limpieza, se guarda su ID y se cede el turno a los siguientes;
+se lo vuelve a revisar en otra vuelta. Los errores individuales también se informan y ceden
+el turno. El cursor representa intentos, no certifica que un comprobante esté resuelto para siempre.
+Cada nuevo recorrido puede detectar archivos antiguos faltantes o alterados.
+
+Guardar el avance tiene su propio límite cooperativo de un segundo, incluso después de agotar
+el presupuesto o pedir el cierre. No quedan tareas de recuperación ejecutándose en segundo plano.
+Un cierre normal conserva el cursor; un cierre forzado con datos conservados también permite
+reanudarlo. Si corresponde borrar datos tras un cierre inseguro, la limpieza elimina el cursor
+y su temporal, pero conserva la marca de ejecución hasta completar el ciclo. Una base vacía
+reinicia el cursor. No se agregan tablas ni se modifican compras, estados, stock o numeraciones.
 
 ### 3.5 Actualización de la base de datos
 
@@ -368,7 +392,10 @@ eliminar un contenedor no elimina sus datos guardados allí. Un volumen tampoco 
   o permisos puede impedir completar la limpieza de imágenes o recuperar comprobantes. Se informa
   el problema y puede requerirse restaurar un backup o intervenir manualmente.
 - Las reservas antiguas sin precio o fecha de aprobación no permiten reconstruir un comprobante
-  fiel. Un historial muy grande también puede superar el tiempo disponible para recuperarlos.
+  fiel. La consulta sigue cargando el historial completo: si ella sola agota siempre el presupuesto,
+  el cursor de archivos no permite avanzar. Los límites son cooperativos; una operación de disco
+  que no responde ni admite cancelación puede demorarlos. Un fallo permanente de lectura o
+  guardado del cursor requiere restablecer el almacenamiento para conservar el avance.
 - Al subir una imagen, la propiedad y existencia del modelo se comprueban después de recibirla.
   Por eso puede transferirse un archivo que luego se rechaza y se elimina.
 

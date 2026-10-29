@@ -40,6 +40,7 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
     };
 
     private readonly string _directorio;
+    private readonly RecuperacionDeComprobantes _recuperacion;
     // Coordina la publicación y la limpieza de temporales de esta instancia, sin tomar el candado
     // del dominio. El servidor compone un único generador de comprobantes.
     private readonly SemaphoreSlim _publicacion = new(1, 1);
@@ -47,7 +48,11 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
     public ComprobantesEnDisco(string directorio)
     {
         _directorio = Path.GetFullPath(directorio);
+        _recuperacion = new RecuperacionDeComprobantes(_directorio);
     }
+
+    public Task RecuperarAsync(IReadOnlyList<DatosDeComprobante> comprobantes, CancellationToken token = default)
+        => _recuperacion.EjecutarAsync(comprobantes, GenerarAsync, token);
 
     public async Task GenerarAsync(DatosDeComprobante comprobante, CancellationToken token = default)
     {

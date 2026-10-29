@@ -181,7 +181,7 @@ iniciar el servidor.
   terminal o, con Docker, en el archivo `.env`.
 
 La marca `.servidor-en-ejecucion`, en la carpeta de comprobantes, se retira únicamente después de
-una ejecución y un cierre completos. Si falla la recuperación, el servidor no acepta clientes y
+una ejecución y un cierre completos. Si falla la limpieza tras un cierre inseguro, el servidor no acepta clientes y
 conserva esa marca para reintentar en el próximo arranque. La limpieza de comprobantes no la borra.
 Si MySQL ya confirmó el borrado pero quedan archivos sin eliminar, la base permanece vacía y el
 siguiente arranque repite la limpieza. No hay una transacción conjunta entre MySQL y los archivos.
@@ -189,6 +189,17 @@ Un fallo o cancelación durante la inicialización, después de crear la marca, 
 si ocurre antes de crearla, no se crea una nueva. El valor predeterminado de borrado sigue siendo `true`.
 
 Las pruebas locales se ejecutan con `dotnet run --project Servidor.Tests -c Release`.
+Para ejecutar solamente las de progreso de comprobantes, usa
+`dotnet run --project Servidor.Tests -c Release -- --progreso`.
+
+Al arrancar, los comprobantes se revisan durante cinco segundos, incluidos la consulta y los
+archivos. El archivo auxiliar `.recuperacion-comprobantes`, en la carpeta de comprobantes, guarda
+el último intento terminado para continuar por ID en el próximo arranque y volver al principio
+al llegar al final. Los existentes se conservan y las diferencias se informan. Un intento
+interrumpido recibe el presupuesto completo después; si él solo lo agota, cede el turno hasta
+otra vuelta. Guardar el cursor tiene un límite cooperativo adicional de un segundo. Si ese estado
+no puede leerse o guardarse, se informa y se detiene la recuperación, sin impedir atender clientes.
+La limpieza por cierre inseguro elimina también este cursor, conservando la marca de ejecución.
 
 ## Documentación
 
