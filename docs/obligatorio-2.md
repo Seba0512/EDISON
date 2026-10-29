@@ -145,6 +145,12 @@ el estado actual de la reserva se consulta en **Mis reservas**.
 Cambiar el precio o eliminar el modelo no altera los datos del comprobante. Las reservas rechazadas
 o canceladas antes de aprobarse no generan un comprobante ni una compra en el historial.
 
+Desde el cliente, la opción **Descargar comprobante** pide el archivo de una reserva propia que se
+haya aprobado, mediante el comando 23 del protocolo. El servidor lo lee de su carpeta de
+comprobantes y lo envía por partes, igual que una imagen; el cliente lo guarda en su carpeta de
+descargas. El comprobante sigue guardado en el servidor, en la carpeta accesible desde el equipo.
+Si todavía no se pudo escribir, la descarga se rechaza con un mensaje y se reintenta al reiniciar.
+
 Cada usuario tiene su carpeta de comprobantes. Los nombres problemáticos se adaptan para poder
 guardarlos en Windows y Linux; si son demasiado largos, se acortan y se agrega el identificador
 para distinguirlos. Los comprobantes antiguos conservan sus nombres originales con identificador.
@@ -213,7 +219,7 @@ se guardan en carpetas accesibles desde el equipo. Con la configuración habitua
 |---|---|
 | Imágenes de modelos | `datos/imagenes/` |
 | Comprobantes | `datos/comprobantes/<usuario>/` |
-| Imágenes descargadas por el cliente | `datos/descargas/` |
+| Imágenes y comprobantes descargados por el cliente | `datos/descargas/` |
 
 Para subir una imagen desde un cliente en Docker, puede colocarse en `datos/descargas/` e ingresar
 su ruta dentro del contenedor, por ejemplo `/app/descargas/auto.png`. Las descargas de igual nombre
