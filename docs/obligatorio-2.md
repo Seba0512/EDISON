@@ -66,8 +66,14 @@ Se eligieron las operaciones asíncronas de .NET en lugar de envolver las operac
 en `Task.Run`, porque eso habría mantenido los hilos bloqueados durante las esperas.
 
 El servidor coordina las operaciones que modifican stock y reservas para que dos clientes no
-aprueben la misma unidad disponible. Se mantuvo una coordinación común, compatible con las
-operaciones asíncronas, por ser suficiente para una sola instancia del servidor.
+aprueben la misma unidad disponible. Esa coordinación es un único `SemaphoreSlim(1, 1)`,
+encapsulado en `CandadoGlobal`, que cada servicio toma con `await` y libera en `finally`. Se eligió
+en lugar de `lock` porque C# no permite `await` dentro de un bloque `lock`, y alcanza para una sola
+instancia del servidor.
+
+Las únicas esperas con `Task.Delay` son el plazo de cada reserva, que es una espera cancelable por
+token y no un temporizador, los reintentos de conexión con MySQL al arrancar y la pausa breve tras
+una falla al aceptar conexiones. En ningún caso se usa como mecanismo de sincronización.
 
 Al cerrar, el servidor deja de recibir clientes y espera las operaciones que ya estaban en curso,
 con límites para evitar un cierre indefinido. En Docker se detiene con `docker stop`; en una
@@ -178,6 +184,10 @@ En la verificación del 24/10/2026 pasaron 50 casos en Windows y 46 en Linux, si
 adicionales dependen de bloqueos exclusivos de Windows y no aplican a Linux. La compilación Release
 finalizó sin errores ni advertencias. Las pruebas usaron datos y contenedores aislados.
 
+El 25/10/2026, después de esa verificación, se reescribió en `ResolutorDeReservas` la limpieza de
+las esperas terminadas, reemplazando `ContinueWith` por `await`. Ese cambio se revisó por lectura
+y no cuenta con una nueva corrida completa de la batería.
+
 El script `Servidor.Tests/Probar-Docker.ps1` se ejecuta con PowerShell 7 (`pwsh`). Con Windows
 PowerShell 5.1 se interrumpe en el primer mensaje que una prueba escribe a propósito en la salida
 de errores, porque esa versión lo trata como un error del comando.
@@ -209,6 +219,13 @@ Para subir una imagen desde un cliente en Docker, puede colocarse en `datos/desc
 su ruta dentro del contenedor, por ejemplo `/app/descargas/auto.png`. Las descargas de igual nombre
 pueden sobrescribirse si varios clientes comparten esa carpeta.
 
+**Cliente en otra computadora.** El servidor publica el puerto 8080 en la máquina anfitriona, así
+que un cliente en otro equipo de la misma red solo necesita la IP de esa máquina, la que muestra
+`ipconfig` y no la interna del contenedor, y que su firewall permita el puerto. Con .NET, definir
+`SERVIDOR_HOST` con esa IP y ejecutar `dotnet run --project Cliente`. Con Docker, construir la
+imagen del cliente en ese equipo y ejecutarla con `-e SERVIDOR_HOST=<IP>` y `-e SERVIDOR_PUERTO=8080`
+en la red por defecto de Docker. El README muestra los comandos.
+
 Docker Compose reúne la configuración y facilita el inicio. Su uso se explica en el README.
 La alternativa sin Compose se conserva a continuación para documentar también esa forma de
 ejecución solicitada en la entrega.
@@ -217,8 +234,10 @@ ejecución solicitada en la entrega.
 
 Estos pasos son para una demostración independiente, desde PowerShell en la raíz del repositorio,
 con Docker Desktop en modo Linux. Utilizan nombres propios y `datos/docker-manual/`, separada de
-las carpetas habituales. Las contraseñas siguientes son ejemplos públicos para esa demostración.
-Si ya existen recursos con estos nombres, reutilizarlos solo si pertenecen a esta instalación.
+las carpetas habituales. Las contraseñas y la cadena de conexión se escriben una sola vez en un
+archivo de entorno de la demostración, `datos/docker-manual/edison.env`, que no se versiona y que
+los contenedores reciben con `--env-file`, en lugar de pasarlas en cada `docker run`. Los valores
+de ejemplo son públicos. Si ya existen recursos con estos nombres, reutilizarlos solo si pertenecen a esta instalación.
 
 Preparar las carpetas, la red y la base:
 
@@ -227,11 +246,15 @@ $EdisonRaiz = (Get-Location).Path
 $EdisonDatos = Join-Path $EdisonRaiz 'datos/docker-manual'
 $EdisonPuertoHost = 8080
 New-Item -ItemType Directory -Force -Path "$EdisonDatos/imagenes","$EdisonDatos/comprobantes","$EdisonDatos/descargas" | Out-Null
+@'
+MYSQL_ROOT_PASSWORD=raiz_demo
+MYSQL_PASSWORD=edison_demo
+MYSQL_CADENA_CONEXION=Server=mysql;Port=3306;Database=edison;User=edison;Password=edison_demo;CharSet=utf8mb4
+'@ | Set-Content -Encoding ascii "$EdisonDatos/edison.env"
 docker network create edison-manual-red
 docker volume create edison-manual-datos
 docker run -d --name edison-manual-mysql --network edison-manual-red --network-alias mysql `
-  -e MYSQL_ROOT_PASSWORD=raiz_demo -e MYSQL_DATABASE=edison `
-  -e MYSQL_USER=edison -e MYSQL_PASSWORD=edison_demo `
+  --env-file "$EdisonDatos/edison.env" -e MYSQL_DATABASE=edison -e MYSQL_USER=edison `
   --mount 'type=volume,source=edison-manual-datos,target=/var/lib/mysql' `
   --mount "type=bind,source=$EdisonRaiz/db/init.sql,target=/docker-entrypoint-initdb.d/init.sql,readonly" `
   mysql:8.4
@@ -252,7 +275,7 @@ docker build -f Servidor/Dockerfile -t edison-servidor:local .
 docker run -d --name edison-manual-servidor --network edison-manual-red --network-alias servidor `
   --stop-timeout 20 -p "${EdisonPuertoHost}:8080" `
   -e SERVIDOR_IP_ESCUCHA=0.0.0.0 -e SERVIDOR_PUERTO=8080 `
-  -e 'MYSQL_CADENA_CONEXION=Server=mysql;Port=3306;Database=edison;User=edison;Password=edison_demo;CharSet=utf8mb4' `
+  --env-file "$EdisonDatos/edison.env" `
   -e DIRECTORIO_IMAGENES=/app/imagenes -e DIRECTORIO_COMPROBANTES=/app/comprobantes `
   -e PLAZO_RESERVA_SEGUNDOS=30 -e TZ=America/Montevideo `
   --mount "type=bind,source=$EdisonDatos/imagenes,target=/app/imagenes" `
@@ -302,6 +325,12 @@ eliminar un contenedor no elimina sus datos guardados allí. Un volumen tampoco 
 - Las carpetas de datos son exclusivas de Edison. Las imágenes se conservan al cerrar porque en
   esta entrega los modelos también persisten; la indicación anterior de borrarlas correspondía al
   sistema en memoria de la primera entrega.
+- Un mismo usuario puede tener sesión iniciada desde varios clientes a la vez. Cada conexión admite
+  una sola sesión y el candado global serializa las operaciones, así que no se bloquea el segundo
+  inicio de sesión; el servidor identifica cada acción por número de conexión y usuario.
+- Los contenedores ejecutan las aplicaciones con el usuario por defecto de la imagen del SDK, que
+  es root. Agregar un usuario sin privilegios exigiría alinear permisos con las carpetas montadas
+  desde el equipo en Windows y Linux, y quedó fuera del alcance de esta entrega.
 
 ## 6. Errores conocidos y limitaciones
 
