@@ -54,6 +54,36 @@ docker compose run --rm --build cliente
 
 Para utilizar varios clientes a la vez, repite el último comando en otra terminal.
 
+### Cliente fuera de Docker
+
+Con el servidor corriendo en Compose, el cliente también puede ejecutarse directamente en Windows
+y conectarse al contenedor, porque el servidor publica el puerto 8080 en la máquina. Hay dos
+formas:
+
+```powershell
+dotnet run --project Cliente
+```
+
+o, con los ejecutables del zip `Edison-Obligatorio2-Release.zip` del release, sin compilar:
+
+```powershell
+dotnet Cliente\Cliente.dll
+```
+
+El cliente lee dos variables de entorno. `SERVIDOR_HOST` es la IP o el nombre de la máquina donde
+corre el contenedor del servidor, `127.0.0.1` por defecto, que sirve cuando es la misma máquina.
+`SERVIDOR_PUERTO` es el puerto publicado, 8080 por defecto, que coincide con `EDISON_PUERTO_HOST`
+del archivo `.env`. Si cambias alguno, defínelos antes de ejecutar el cliente:
+
+```powershell
+$env:SERVIDOR_HOST = '127.0.0.1'
+$env:SERVIDOR_PUERTO = '8080'
+dotnet run --project Cliente
+```
+
+Las imágenes y los comprobantes descargados quedan en la carpeta `descargas` del cliente, o en la
+que indique `DIRECTORIO_DESCARGAS`.
+
 ### Cliente en otra computadora
 
 El servidor publica el puerto 8080 en la máquina que lo ejecuta. En esa máquina, obtén su IP con
