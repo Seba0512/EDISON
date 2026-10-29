@@ -53,15 +53,17 @@ public class ServicioDeReservas
 
     // Parte del cierre: con el token de apagado ya cancelado, espera con un tope a las reservas que
     // estaban confirmándose, para que el proceso no termine con un comprobante a medio escribir.
-    public async Task EsperarResolucionesEnCursoAsync(TimeSpan esperaMaxima)
+    public async Task<bool> EsperarResolucionesEnCursoAsync(TimeSpan esperaMaxima)
     {
         try
         {
             await _resolutor.EsperarResolucionesEnCursoAsync().WaitAsync(esperaMaxima);
+            return true;
         }
         catch (TimeoutException)
         {
             Console.Error.WriteLine("Hay reservas que no terminaron de resolverse antes del cierre.");
+            return false;
         }
     }
 

@@ -131,6 +131,14 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
         int sinBorrar = 0;
         foreach (string entrada in Directory.EnumerateFileSystemEntries(_directorio))
         {
+            // La marca coordina la recuperación completa, no es un comprobante. Borrarla acá
+            // perdería el reintento si falla esta limpieza o la de imágenes, incluso tras el commit SQL.
+            if (string.Equals(Path.GetFileName(entrada), MarcaDeEjecucion.NombreDeArchivo,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             try
             {
                 if (Directory.Exists(entrada))

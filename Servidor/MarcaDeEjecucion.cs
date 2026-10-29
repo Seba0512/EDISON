@@ -1,14 +1,14 @@
 namespace Servidor;
 
 // Archivo que existe mientras el servidor corre. El cierre ordenado lo retira al final de su
-// secuencia; si al arrancar ya está, el proceso anterior murió sin cerrar (ventana cerrada, proceso
-// matado, corte de energía): un cierre inseguro. Un proceso que muere no puede ejecutar nada, así que
-// lo que corresponda hacer ante ese cierre se decide en el arranque siguiente.
-// Vive en la carpeta de comprobantes porque está montada desde el equipo y nadie la recorre al
-// arrancar; en la de imágenes la reconciliación lo borraría como un archivo sin uso.
+// secuencia; si al arrancar ya está, la ejecución anterior no completó su ciclo (fallo de arranque,
+// proceso matado, corte de energía): queda un cierre inseguro por tratar. Un proceso que muere no
+// puede ejecutar nada, así que lo que corresponda hacer se decide en el arranque siguiente.
+// Vive en la carpeta de comprobantes, montada desde el equipo. Su limpieza excluye esta marca:
+// debe sobrevivir incluso si la base ya se vació pero quedan archivos sin borrar.
 internal sealed class MarcaDeEjecucion
 {
-    private const string NombreDeArchivo = ".servidor-en-ejecucion";
+    internal const string NombreDeArchivo = ".servidor-en-ejecucion";
 
     private readonly string _ruta;
 
