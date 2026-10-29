@@ -6,11 +6,22 @@ using Servidor.Dominio.Servicios;
 
 namespace Servidor;
 
+// Un comprobante que todavía no está en disco no es un error del dominio ni de red: el ejecutor lo
+// rechaza sin cerrar la conexión.
+internal sealed class ComprobanteNoDisponibleException : Exception
+{
+    public ComprobanteNoDisponibleException(string mensaje, Exception causaOriginal)
+        : base(mensaje, causaOriginal)
+    {
+    }
+}
+
 // Escribe un nombre legible por comprador/modelo/número; conserva los GUID históricos. El
 // comprobante no pasa por ningún serializador.
 internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
 {
     private const string FormatoDeFecha = "dd-MM-yyyy HH:mm:ss";
+    private const int TamañoDeBuffer = 4096;
 
     private static readonly UTF8Encoding Codificacion = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
@@ -60,7 +71,7 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
             try
             {
                 await using (FileStream destino = new(
-                    temporal, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+                    temporal, FileMode.CreateNew, FileAccess.Write, FileShare.None, TamañoDeBuffer, useAsync: true))
                 {
                     await destino.WriteAsync(Codificacion.GetBytes(texto), token);
                     await destino.FlushAsync(token);
@@ -85,6 +96,25 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
         finally
         {
             _publicacion.Release();
+        }
+    }
+
+    // La descarga usa la misma ruta que la publicación y el archivo viaja por partes igual que una
+    // imagen. Si la escritura falló y el comprobante quedó pendiente, se informa sin inventarlo.
+    public (string Nombre, Stream Contenido) AbrirLectura(DatosDeComprobante comprobante)
+    {
+        string ruta = RutaDe(comprobante);
+        try
+        {
+            FileStream contenido = new(
+                ruta, FileMode.Open, FileAccess.Read, FileShare.Read, TamañoDeBuffer, useAsync: true);
+            return (Path.GetFileName(ruta), contenido);
+        }
+        catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+        {
+            throw new ComprobanteNoDisponibleException(
+                "El comprobante todavía no está disponible en el servidor; se regenera al reiniciarlo.",
+                excepcion);
         }
     }
 

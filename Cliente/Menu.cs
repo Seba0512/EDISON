@@ -31,6 +31,7 @@ internal sealed class Menu
             new("Solicitar reserva", SolicitarReservaAsync, RequierePausa: true),
             new("Cancelar reserva", CancelarReservaAsync, RequierePausa: true),
             new("Mis reservas", MisReservasAsync, RequierePausa: true),
+            new("Descargar comprobante", DescargarComprobanteAsync, RequierePausa: true),
             new("Historial", HistorialAsync, RequierePausa: true),
             new("Cerrar sesión", CerrarSesionAsync, RequierePausa: true)
         };
@@ -242,6 +243,28 @@ internal sealed class Menu
     private async Task MisReservasAsync()
         => Presentadores.MostrarReservas(await _conexion.MisReservasAsync());
 
+    // El comprobante queda en el servidor; acá se trae una copia a la carpeta de descargas. Una
+    // reserva cancelada pudo aprobarse antes y conservarlo, así que se deja pedir y decide el servidor.
+    private async Task DescargarComprobanteAsync()
+    {
+        IReadOnlyList<ReservaListada> reservas = await _conexion.MisReservasAsync();
+        Presentadores.MostrarReservas(reservas);
+        if (reservas.Count == 0)
+            return;
+
+        if (!reservas.Any(reserva => EstadosDeReserva.PuedeTenerComprobante(reserva.Estado)))
+        {
+            Consola.Info("No tenés reservas aprobadas con comprobante.");
+            return;
+        }
+
+        Guid? idReserva = LeerIdDeReservaConComprobante(reservas);
+        if (idReserva is null)
+            return;
+
+        Consola.Exito(await _conexion.DescargarComprobanteAsync(idReserva.Value));
+    }
+
     private async Task HistorialAsync()
         => Presentadores.MostrarHistorial(await _conexion.HistorialAsync());
 
@@ -317,20 +340,43 @@ internal sealed class Menu
             stock.Value);
     }
 
-    // Valida contra las reservas ya mostradas. Evita mandar al servidor un id que no está en la
-    // lista, o el de una reserva que ya no se puede cancelar, y perder la elección por eso.
     private static Guid? LeerIdDeReservaCancelable(IReadOnlyList<ReservaListada> reservas)
+        => LeerIdDeReserva(
+            reservas,
+            "Id de la reserva a cancelar:",
+            EstadosDeReserva.SePuedeCancelar,
+            estado => $"No se puede cancelar una reserva {estado}.");
+
+    private static Guid? LeerIdDeReservaConComprobante(IReadOnlyList<ReservaListada> reservas)
+        => LeerIdDeReserva(
+            reservas,
+            "Id de la reserva cuyo comprobante querés descargar:",
+            EstadosDeReserva.PuedeTenerComprobante,
+            estado => $"Una reserva {estado} no tiene comprobante: solo las aprobadas lo generan.");
+
+    // Valida contra las reservas ya mostradas. Evita mandar al servidor un id que no está en la
+    // lista, o el de una reserva cuyo estado no admite la operación, y perder la elección por eso.
+    private static Guid? LeerIdDeReserva(
+        IReadOnlyList<ReservaListada> reservas,
+        string mensaje,
+        Func<string, bool> admiteEstado,
+        Func<string, string> motivoDeRechazo)
     {
         Guid? candidato;
         do
         {
-            candidato = LectorDeConsola.LeerGuid("Id de la reserva a cancelar:");
-        } while (candidato is not null && !EsCancelable(reservas, candidato.Value));
+            candidato = LectorDeConsola.LeerGuid(mensaje);
+        } while (candidato is not null
+                 && !EsAdmisible(reservas, candidato.Value, admiteEstado, motivoDeRechazo));
 
         return candidato;
     }
 
-    private static bool EsCancelable(IReadOnlyList<ReservaListada> reservas, Guid id)
+    private static bool EsAdmisible(
+        IReadOnlyList<ReservaListada> reservas,
+        Guid id,
+        Func<string, bool> admiteEstado,
+        Func<string, string> motivoDeRechazo)
     {
         ReservaListada? reserva = ReservaConId(reservas, id);
         if (reserva is null)
@@ -339,9 +385,9 @@ internal sealed class Menu
             return false;
         }
 
-        if (!EstadosDeReserva.SePuedeCancelar(reserva.Value.Estado))
+        if (!admiteEstado(reserva.Value.Estado))
         {
-            Consola.Error($"No se puede cancelar una reserva {reserva.Value.Estado}.");
+            Consola.Error(motivoDeRechazo(reserva.Value.Estado));
             return false;
         }
 

@@ -84,7 +84,7 @@ internal static class Program
             comprobantes,
             configuracion.ReservationTimeout,
             apagado.Token);
-        EjecutorDeComandos ejecutor = new(usuarios, modelos, reservas, imagenes);
+        EjecutorDeComandos ejecutor = new(usuarios, modelos, reservas, imagenes, comprobantes);
 
         await using ServidorTcp servidor = new(configuracion, ejecutor);
         try

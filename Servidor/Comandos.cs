@@ -16,17 +16,20 @@ internal sealed class EjecutorDeComandos
     private readonly ServicioDeModelos _modelos;
     private readonly ServicioDeReservas _reservas;
     private readonly ImagenesEnDisco _imagenes;
+    private readonly ComprobantesEnDisco _comprobantes;
 
     public EjecutorDeComandos(
         ServicioDeUsuarios usuarios,
         ServicioDeModelos modelos,
         ServicioDeReservas reservas,
-        ImagenesEnDisco imagenes)
+        ImagenesEnDisco imagenes,
+        ComprobantesEnDisco comprobantes)
     {
         _usuarios = usuarios;
         _modelos = modelos;
         _reservas = reservas;
         _imagenes = imagenes;
+        _comprobantes = comprobantes;
     }
 
     public async Task<RespuestaDelServidor> EjecutarAsync(
@@ -49,6 +52,12 @@ internal sealed class EjecutorDeComandos
         {
             // Un problema de disco no desincroniza el stream, así que se rechaza y la conexión sigue.
             // El detalle técnico, con rutas del servidor, queda en la consola del servidor.
+            Console.Error.WriteLine($"{excepcion.Message} Detalle: {excepcion.InnerException?.Message}");
+            return RespuestaDelServidor.Rechazo(excepcion.Message);
+        }
+        catch (ComprobanteNoDisponibleException excepcion)
+        {
+            // La aprobación está en la base; solo falta el archivo. Se rechaza y la conexión sigue.
             Console.Error.WriteLine($"{excepcion.Message} Detalle: {excepcion.InnerException?.Message}");
             return RespuestaDelServidor.Rechazo(excepcion.Message);
         }
@@ -98,6 +107,8 @@ internal sealed class EjecutorDeComandos
                 return await CancelarReservaAsync(solicitud, sesion.UsuarioAutenticado!);
             case Comandos.ConsultarMisReservas:
                 return await ConsultarMisReservasAsync(solicitud, sesion.UsuarioAutenticado!);
+            case Comandos.DescargarComprobante:
+                return await DescargarComprobanteAsync(solicitud, sesion.UsuarioAutenticado!);
             case Comandos.ConsultarHistorial:
                 return await ConsultarHistorialAsync(solicitud, sesion.UsuarioAutenticado!);
             default:
@@ -112,7 +123,7 @@ internal sealed class EjecutorDeComandos
             or Comandos.BuscarModelos or Comandos.ConsultarModelo
             or Comandos.SubirImagen or Comandos.DescargarImagen
             or Comandos.SolicitarReserva or Comandos.CancelarReserva or Comandos.ConsultarMisReservas
-            or Comandos.ConsultarHistorial;
+            or Comandos.DescargarComprobante or Comandos.ConsultarHistorial;
     }
 
     private async Task<RespuestaDelServidor> RegistrarAsync(Trama solicitud)
@@ -271,6 +282,16 @@ internal sealed class EjecutorDeComandos
         }
 
         return RespuestaDelServidor.Ok(Mensajes.DeReservasListadas(listado));
+    }
+
+    // Igual que la imagen: la respuesta anuncia nombre y largo y la sesión manda las partes después.
+    // El comprobante sigue guardado en el servidor; la descarga es una copia para el cliente.
+    private async Task<RespuestaDelServidor> DescargarComprobanteAsync(Trama solicitud, Usuario usuario)
+    {
+        Guid idReserva = FormatoDeCampos.AGuid(solicitud.DatosComoTexto());
+        DatosDeComprobante comprobante = await _reservas.ConsultarComprobanteAsync(idReserva, usuario);
+        (string nombre, Stream contenido) = _comprobantes.AbrirLectura(comprobante);
+        return RespuestaDelServidor.OkConArchivo(nombre, contenido);
     }
 
     private async Task<RespuestaDelServidor> ConsultarHistorialAsync(Trama solicitud, Usuario usuario)
