@@ -64,10 +64,11 @@ formas:
 dotnet run --project Cliente
 ```
 
-o, con los ejecutables del zip `Edison-Obligatorio2-Release.zip` del release, sin compilar:
+o, con los ejecutables del zip `Edison-Obligatorio2-Release.zip` del release, sin compilar ni
+instalar .NET:
 
 ```powershell
-dotnet Cliente\Cliente.dll
+.\Cliente\Cliente.exe
 ```
 
 El cliente lee dos variables de entorno. `SERVIDOR_HOST` es la IP o el nombre de la máquina donde
@@ -185,8 +186,8 @@ una ejecución y un cierre completos. Si falla la limpieza tras un cierre insegu
 conserva esa marca para reintentar en el próximo arranque. La limpieza de comprobantes no la borra.
 Si MySQL ya confirmó el borrado pero quedan archivos sin eliminar, la base permanece vacía y el
 siguiente arranque repite la limpieza. No hay una transacción conjunta entre MySQL y los archivos.
-Un fallo o cancelación durante la inicialización, después de crear la marca, también la conserva;
-si ocurre antes de crearla, no se crea una nueva. El valor predeterminado de borrado sigue siendo `true`.
+Un fallo o cancelación durante la inicialización, después de crear la marca, también la conserva.
+Si ocurre antes de crearla, no se crea una nueva. El valor predeterminado de borrado sigue siendo `true`.
 
 Las pruebas locales se ejecutan con `dotnet run --project Servidor.Tests -c Release`.
 Para ejecutar solamente las de progreso de comprobantes, usa
@@ -196,10 +197,29 @@ Al arrancar, los comprobantes se revisan durante cinco segundos, incluidos la co
 archivos. El archivo auxiliar `.recuperacion-comprobantes`, en la carpeta de comprobantes, guarda
 el último intento terminado para continuar por ID en el próximo arranque y volver al principio
 al llegar al final. Los existentes se conservan y las diferencias se informan. Un intento
-interrumpido recibe el presupuesto completo después; si él solo lo agota, cede el turno hasta
+interrumpido recibe el presupuesto completo después. Si él solo lo agota, cede el turno hasta
 otra vuelta. Guardar el cursor tiene un límite cooperativo adicional de un segundo. Si ese estado
 no puede leerse o guardarse, se informa y se detiene la recuperación, sin impedir atender clientes.
 La limpieza por cierre inseguro elimina también este cursor, conservando la marca de ejecución.
+
+## Ejecutables del release
+
+El zip `Edison-Obligatorio2-Release.zip` del release es un extra: trae Servidor y Cliente
+compilados para Windows x64, autocontenidos, junto con la carpeta `db` y este README. No
+requiere .NET instalado, solo Docker Desktop para la base de datos. Las secciones de esta guía
+que usan Compose o los Dockerfile requieren el código fuente, disponible en el adjunto
+"Source code" del mismo release.
+
+Desde la carpeta donde se descomprimió el zip:
+
+1. Levanta MySQL con el comando `docker run` de la sección "Ejecutar desde Rider o con .NET".
+   Usa el `db\init.sql` incluido.
+2. Inicia el servidor con `.\Servidor\Servidor.exe`. Escucha en el puerto 8080 y crea las
+   carpetas `imagenes` y `comprobantes` donde se ejecuta.
+3. En otra terminal, inicia el cliente con `.\Cliente\Cliente.exe`. Las variables
+   `SERVIDOR_HOST` y `SERVIDOR_PUERTO` funcionan como en "Cliente fuera de Docker".
+
+El cierre del servidor se explica en "Cerrar la aplicación".
 
 ## Documentación
 
