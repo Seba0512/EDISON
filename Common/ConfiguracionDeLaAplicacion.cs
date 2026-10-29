@@ -37,6 +37,32 @@ public static class ConfiguracionDeLaAplicacion
         return ConvertirAEntero(clave, Leer(clave));
     }
 
+    // Acepta true/false, 1/0 y si/no, sin distinguir mayúsculas, que es lo habitual en un .env.
+    public static bool LeerBooleano(string clave, bool defecto)
+    {
+        string? valor = Buscar(clave);
+        if (string.IsNullOrWhiteSpace(valor))
+        {
+            return defecto;
+        }
+
+        switch (valor.Trim().ToLowerInvariant())
+        {
+            case "true":
+            case "1":
+            case "si":
+            case "sí":
+                return true;
+            case "false":
+            case "0":
+            case "no":
+                return false;
+            default:
+                throw new ConfiguracionInvalidaException(
+                    $"La variable '{clave}' debe ser true o false");
+        }
+    }
+
     public static IPAddress LeerDireccion(string clave, string defecto)
     {
         string valor = Leer(clave, defecto);

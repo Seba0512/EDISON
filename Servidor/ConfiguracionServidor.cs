@@ -18,6 +18,9 @@ internal sealed class ConfiguracionServidor
     public string ReceiptsDirectory { get; private init; } = string.Empty;
     public TimeSpan ReservationTimeout { get; private init; }
     public string MysqlConnectionString { get; private init; } = string.Empty;
+    // Un cierre inseguro (ventana cerrada, proceso matado) descarta todos los datos en el arranque
+    // siguiente. En false, el servidor solo lo informa y conserva todo.
+    public bool BorrarDatosTrasCierreInseguro { get; private init; }
     public IPEndPoint Endpoint => new(ListenIp, ListenPort);
 
     public static ConfiguracionServidor Cargar()
@@ -30,7 +33,9 @@ internal sealed class ConfiguracionServidor
             ReceiptsDirectory = ConfiguracionDeLaAplicacion.Leer(
                 "DIRECTORIO_COMPROBANTES", "comprobantes"),
             ReservationTimeout = LeerPlazoDeResolucion(),
-            MysqlConnectionString = LeerCadenaDeConexion()
+            MysqlConnectionString = LeerCadenaDeConexion(),
+            BorrarDatosTrasCierreInseguro = ConfiguracionDeLaAplicacion.LeerBooleano(
+                "BORRAR_DATOS_TRAS_CIERRE_INSEGURO", true)
         };
     }
 

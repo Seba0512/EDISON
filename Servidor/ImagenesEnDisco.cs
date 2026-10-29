@@ -246,6 +246,22 @@ internal sealed class ImagenesEnDisco : IImagenesDeModelos
         }
     }
 
+    // Arranque después de un cierre inseguro, con la base ya vacía: ningún archivo tiene dueño.
+    // Devuelve cuántos no se pudieron borrar.
+    public int BorrarTodas()
+    {
+        int sinBorrar = 0;
+        foreach (string ruta in Directory.EnumerateFiles(_directorio))
+        {
+            if (!IntentarBorrarArchivo(ruta))
+            {
+                sinBorrar++;
+            }
+        }
+
+        return sinBorrar;
+    }
+
     // Si el modelo sigue apuntando a la imagen, la baja no llegó a confirmarse y se restaura; si no,
     // la baja se confirmó y la imagen apartada ya no le sirve a nadie.
     private void ResolverBajaInterrumpida(string nombreOriginal, IReadOnlySet<string> imagenesEnUso)
@@ -350,16 +366,18 @@ internal sealed class ImagenesEnDisco : IImagenesDeModelos
     }
 
     // Limpieza de mejor esfuerzo (temporales e imágenes sin uso): una falla solo se registra.
-    private static void IntentarBorrarArchivo(string ruta)
+    private static bool IntentarBorrarArchivo(string ruta)
     {
         try
         {
             // Delete ya tolera un archivo ausente; Exists podría ocultar un error de permisos.
             File.Delete(ruta);
+            return true;
         }
         catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine($"No se pudo borrar el archivo '{ruta}': {excepcion.Message}");
+            return false;
         }
     }
 }

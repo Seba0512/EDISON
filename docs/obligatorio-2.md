@@ -79,6 +79,17 @@ Al cerrar, el servidor deja de recibir clientes y espera las operaciones que ya 
 con límites para evitar un cierre indefinido. En Docker se detiene con `docker stop`; en una
 consola local puede utilizarse la orden `salir`.
 
+El cierre es seguro cuando el servidor completa esa secuencia: por la orden `salir`, por Ctrl+C o
+por `docker stop`. En ese caso se conservan todos los datos. Si el proceso muere sin completarla,
+por ejemplo al cerrar la ventana de la consola, matar el proceso o cortarse la energía, el cierre
+es inseguro. Como un proceso que muere no puede ejecutar nada, la detección ocurre en el arranque
+siguiente: mientras corre, el servidor deja una marca de ejecución en la carpeta de comprobantes y
+la retira al final del cierre seguro. Si al arrancar la marca sigue ahí, descarta usuarios,
+modelos, reservas, historial, imágenes y comprobantes antes de aceptar clientes, primero la base en
+una transacción y después los archivos. La variable `BORRAR_DATOS_TRAS_CIERRE_INSEGURO`, con valor
+`true` por defecto, permite desactivar ese borrado y conservar los datos también tras un cierre
+inseguro.
+
 ### 3.2 Configuración y persistencia
 
 La configuración pasó de `App.config` a variables de entorno. Esto permite usar las mismas
@@ -328,9 +339,10 @@ eliminar un contenedor no elimina sus datos guardados allí. Un volumen tampoco 
 - El plazo habitual de una reserva es de 30 segundos y puede configurarse entre un segundo y un día.
 - Los precios se redondean a enteros y su máximo es 9.999.999.999.
 - Se conceden 20 segundos para detener el servidor en Docker y permitir su cierre coordinado.
-- Las carpetas de datos son exclusivas de Edison. Las imágenes se conservan al cerrar porque en
-  esta entrega los modelos también persisten; la indicación anterior de borrarlas correspondía al
-  sistema en memoria de la primera entrega.
+- Las carpetas de datos son exclusivas de Edison. Un cierre seguro (`salir`, Ctrl+C, `docker stop`)
+  conserva datos, imágenes y comprobantes. Un cierre inseguro, como cerrar la ventana o matar el
+  proceso, hace que el arranque siguiente descarte todo, salvo que `BORRAR_DATOS_TRAS_CIERRE_INSEGURO`
+  sea `false`.
 - Un mismo usuario puede tener sesión iniciada desde varios clientes a la vez. Cada conexión admite
   una sola sesión y el candado global serializa las operaciones, así que no se bloquea el segundo
   inicio de sesión; el servidor identifica cada acción por número de conexión y usuario.
