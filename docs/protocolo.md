@@ -167,6 +167,7 @@ Cliente                                                       Servidor
 | DATOS mal formado (campos, números, fechas, UTF-8) | `Mensajes` / `TextoUtf8` → `ProtocoloException` | `ER`, la sesión sigue: la trama ya se consumió entera |
 | Regla de negocio violada | Dominio → `DominioException` | `ER`, la sesión sigue |
 | Falla del disco del servidor | `ImagenesEnDisco` → `AlmacenDeImagenesException` | `ER` con un mensaje para el usuario; el detalle técnico queda en la consola del servidor |
+| Comprobante aprobado pero todavía sin archivo en disco | `ComprobantesEnDisco` → `ComprobanteNoDisponibleException` | `ER` con un mensaje para el usuario; se regenera al reiniciar el servidor |
 | MySQL no disponible o rechaza la operación | Repositorios → `DbException` | `ER` "No se pudo acceder a los datos del sistema…", la sesión sigue |
 | Respuesta mayor a 1 MiB (por ejemplo, una búsqueda enorme) | `CodecDeTramas.EscribirAsync`, antes de escribir | `ER` "refine la búsqueda", la sesión sigue |
 | Excepción inesperada | `SesionDeCliente` | `IN` y cierre de la conexión |
