@@ -37,12 +37,13 @@ internal static class Program
         }
         catch (MySqlException exception)
         {
-            Console.Error.WriteLine($"No se pudo conectar con la base de datos: {exception.Message}");
+            Console.Error.WriteLine($"Error de MySQL en el servidor: {exception.Message}");
             return 1;
         }
         catch (OperationCanceledException)
         {
-            // Se pidió el cierre (Ctrl+C, docker stop) mientras todavía se esperaba a MySQL.
+            // Se pidió el cierre durante la inicialización (incluida la limpieza MySQL).
+            // Una marca pendiente se conserva; cancelar no acredita una recuperación completa.
             Console.WriteLine("Servidor detenido antes de terminar de arrancar.");
             return 0;
         }
@@ -89,29 +90,41 @@ internal static class Program
 
         MarcaDeEjecucion marca = new(configuracion.ReceiptsDirectory);
         await using ServidorTcp servidor = new(configuracion, ejecutor);
+        bool ejecucionCompletada = false;
         try
         {
             // Antes de aceptar clientes: si el proceso anterior murió sin cerrar se resuelve ese
             // cierre inseguro; después la carpeta de imágenes se ajusta a la base y las reservas que
             // quedaron pendientes se reprograman.
             await ResolverCierreInseguroAsync(
-                marca, configuracion, new MysqlLimpiezaDeDatos(conexiones), imagenes, comprobantes);
+                marca, configuracion, new MysqlLimpiezaDeDatos(conexiones), imagenes, comprobantes, cierre.Token);
+            cierre.Token.ThrowIfCancellationRequested();
             marca.Poner();
             await modelos.ReconciliarImagenesAsync();
+            cierre.Token.ThrowIfCancellationRequested();
             await reservas.RecuperarComprobantesAsync(cierre.Token);
             await reservas.ReprogramarPendientesAsync();
+            cierre.Token.ThrowIfCancellationRequested();
             servidor.Iniciar();
             await EsperarCierreAsync(cierre.Token);
+            ejecucionCompletada = true;
         }
         finally
         {
             await apagado.CancelAsync();
-            await servidor.DetenerAsync();
+            bool clientesCerrados = await servidor.DetenerAsync();
             // Con los clientes ya cerrados no entran reservas nuevas: solo quedan las que se resolvían.
-            await reservas.EsperarResolucionesEnCursoAsync(EsperaMaximaDeResoluciones);
-            // Recién con todo cerrado el cierre cuenta como seguro y la marca se retira. La orden de
-            // consola, Ctrl+C y docker stop llegan acá; cerrar la ventana o matar el proceso, no.
-            marca.Quitar();
+            bool reservasCerradas = await reservas.EsperarResolucionesEnCursoAsync(EsperaMaximaDeResoluciones);
+            // Entrar al finally no garantiza un cierre seguro: también se llega por errores de
+            // recuperación o inicialización. Solo se retira tras la ejecución y el drenaje completos.
+            if (ejecucionCompletada && clientesCerrados && reservasCerradas)
+            {
+                marca.Quitar();
+            }
+            else if (ejecucionCompletada)
+            {
+                throw new IOException("El cierre quedó incompleto; se conserva la marca de ejecución para el próximo arranque.");
+            }
         }
     }
 
@@ -123,8 +136,10 @@ internal static class Program
         ConfiguracionServidor configuracion,
         MysqlLimpiezaDeDatos limpieza,
         ImagenesEnDisco imagenes,
-        ComprobantesEnDisco comprobantes)
+        ComprobantesEnDisco comprobantes,
+        CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (!marca.QuedoDeUnCierreInseguro())
         {
             return;
@@ -141,14 +156,19 @@ internal static class Program
         Console.WriteLine(
             "El cierre anterior fue inseguro: se descartan usuarios, modelos, reservas, historial, " +
             "imágenes y comprobantes.");
-        int filas = await limpieza.BorrarTodoAsync();
+        int filas = await limpieza.BorrarTodoAsync(token);
+        token.ThrowIfCancellationRequested();
         int sinBorrar = imagenes.BorrarTodas() + comprobantes.BorrarTodos();
-        Console.WriteLine($"Se eliminaron {filas} fila(s) de la base de datos.");
         if (sinBorrar > 0)
         {
-            Console.Error.WriteLine(
-                $"{sinBorrar} archivo(s) o carpeta(s) no se pudieron borrar; revise los permisos de las carpetas de datos.");
+            // SQL ya confirmó: no se puede revertir el borrado de la base. Sin clientes nuevos,
+            // conservar la marca permite repetir la limpieza cuando el filesystem vuelva a responder.
+            throw new IOException(
+                $"Limpieza incompleta: {sinBorrar} archivo(s) o carpeta(s) no se pudieron borrar. " +
+                "La marca se conserva para reintentar en el próximo arranque; revise los permisos de las carpetas de datos.");
         }
+
+        Console.WriteLine($"Limpieza tras cierre inseguro completada. Se eliminaron {filas} fila(s) de la base de datos.");
     }
 
     // docker stop manda SIGTERM; Ctrl+C manda SIGINT. Los dos disparan el mismo cierre ordenado.

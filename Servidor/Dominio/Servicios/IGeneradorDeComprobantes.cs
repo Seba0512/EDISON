@@ -6,4 +6,7 @@ namespace Servidor.Dominio.Servicios;
 public interface IGeneradorDeComprobantes
 {
     Task GenerarAsync(DatosDeComprobante comprobante, CancellationToken token = default);
+
+    // Revisa una vuelta del historial, conservando entre ejecuciones dónde continuar.
+    Task RecuperarAsync(IReadOnlyList<DatosDeComprobante> comprobantes, CancellationToken token = default);
 }

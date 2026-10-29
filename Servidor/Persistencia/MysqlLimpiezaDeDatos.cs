@@ -20,18 +20,18 @@ internal sealed class MysqlLimpiezaDeDatos
         _conexiones = conexiones;
     }
 
-    public async Task<int> BorrarTodoAsync()
+    public async Task<int> BorrarTodoAsync(CancellationToken token = default)
     {
-        await using MySqlConnection conexion = await _conexiones.AbrirAsync();
-        await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
+        await using MySqlConnection conexion = await _conexiones.AbrirAsync(token);
+        await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync(token);
         int filas = 0;
         foreach (string tabla in TablasEnOrden)
         {
             await using MySqlCommand comando = new($"DELETE FROM {tabla}", conexion, transaccion);
-            filas += await comando.ExecuteNonQueryAsync();
+            filas += await comando.ExecuteNonQueryAsync(token);
         }
 
-        await transaccion.CommitAsync();
+        await transaccion.CommitAsync(token);
         return filas;
     }
 }

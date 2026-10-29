@@ -404,7 +404,7 @@ internal sealed class EscenarioDeComprobantes : IAsyncDisposable
         VehiculoModelo modelo = new(new FichaDeModelo(new DatosDeModelo("Modelo recibo", "prueba", 100, DateTime.Today.AddDays(10), ""), stock), Usuario) { Id = 42 };
         Modelos = new(modelo);
         Disco = new(Directorio);
-        Generador = new(Disco.GenerarAsync);
+        Generador = new(Disco.GenerarAsync, Directorio);
         CandadoGlobal candado = new();
         Servicio = new(Reservas, Modelos, candado, Generador, plazo ?? TimeSpan.Zero, _apagado.Token);
         ModelosServicio = new(Modelos, Reservas, candado, new ImagenesEnDisco(Path.Combine(Base, "imagenes")));
@@ -430,9 +430,16 @@ internal sealed class EscenarioDeComprobantes : IAsyncDisposable
 
 internal sealed class GeneradorDelegado : IGeneradorDeComprobantes
 {
+    private readonly RecuperacionDeComprobantes _recuperacion;
     public Func<DatosDeComprobante, CancellationToken, Task> Accion { get; set; }
-    public GeneradorDelegado(Func<DatosDeComprobante, CancellationToken, Task> accion) => Accion = accion;
+    public GeneradorDelegado(Func<DatosDeComprobante, CancellationToken, Task> accion, string directorio)
+    {
+        Accion = accion;
+        _recuperacion = new RecuperacionDeComprobantes(directorio);
+    }
     public Task GenerarAsync(DatosDeComprobante datos, CancellationToken token = default) => Accion(datos, token);
+    public Task RecuperarAsync(IReadOnlyList<DatosDeComprobante> comprobantes, CancellationToken token = default)
+        => _recuperacion.EjecutarAsync(comprobantes, GenerarAsync, token);
 }
 
 internal sealed class ReservasEnPrueba : IRepositorioDeReservas

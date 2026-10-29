@@ -53,15 +53,17 @@ public class ServicioDeReservas
 
     // Parte del cierre: con el token de apagado ya cancelado, espera con un tope a las reservas que
     // estaban confirmándose, para que el proceso no termine con un comprobante a medio escribir.
-    public async Task EsperarResolucionesEnCursoAsync(TimeSpan esperaMaxima)
+    public async Task<bool> EsperarResolucionesEnCursoAsync(TimeSpan esperaMaxima)
     {
         try
         {
             await _resolutor.EsperarResolucionesEnCursoAsync().WaitAsync(esperaMaxima);
+            return true;
         }
         catch (TimeoutException)
         {
             Console.Error.WriteLine("Hay reservas que no terminaron de resolverse antes del cierre.");
+            return false;
         }
     }
 
@@ -74,6 +76,7 @@ public class ServicioDeReservas
         try
         {
             IReadOnlyList<Reserva> reservas = await _reservas.ListarParaComprobantesAsync(limite.Token);
+            List<DatosDeComprobante> comprobantes = new();
             int sinDatos = 0;
             foreach (Reserva reserva in reservas)
             {
@@ -85,7 +88,7 @@ public class ServicioDeReservas
                     continue;
                 }
 
-                await GenerarComprobanteAsync(comprobante, limite.Token);
+                comprobantes.Add(comprobante);
             }
 
             if (sinDatos > 0)
@@ -94,11 +97,13 @@ public class ServicioDeReservas
                     $"{sinDatos} reserva(s) confirmada(s) o cancelada(s) sin datos históricos de aprobación: " +
                     "no se reconstruyen sus comprobantes. Una cancelada pudo no haber sido aprobada.");
             }
+
+            await _comprobantes.RecuperarAsync(comprobantes, limite.Token);
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (OperationCanceledException) when (limite.IsCancellationRequested && !token.IsCancellationRequested)
         {
             Console.Error.WriteLine(
-                "La recuperación de comprobantes agotó su tiempo de arranque. Se reintentará al iniciar nuevamente.");
+                "La recuperación de comprobantes agotó su tiempo de arranque. Se reanudará al iniciar nuevamente.");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -108,6 +113,7 @@ public class ServicioDeReservas
         {
             Console.Error.WriteLine(
                 $"No se pudieron recuperar los comprobantes; se reintentará al iniciar nuevamente: {excepcion.Message}");
+            token.ThrowIfCancellationRequested();
         }
     }
 

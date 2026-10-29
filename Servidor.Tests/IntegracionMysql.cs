@@ -21,8 +21,9 @@ internal static class IntegracionMysql
 
     public static async Task<int> Ejecutar(string[] args)
     {
-        // El script crea su propio contenedor y volumen: nunca se conecta a la configuración privada de EDISON.
-        if (Environment.GetEnvironmentVariable("H04_AISLADO") != "SI") throw new Exception("Ejecute Probar-Docker.ps1");
+        // La conexión y el directorio deben ser exclusivos de pruebas, ajenos a la instalación de desarrollo.
+        if (Environment.GetEnvironmentVariable("H04_AISLADO") != "SI")
+            throw new Exception("Configure H04_AISLADO=SI, H04_MYSQL y H04_DIRECTORIO para las pruebas aisladas de MySQL");
         switch (args[0])
         {
             case "--mysql":
@@ -65,7 +66,7 @@ internal static class IntegracionMysql
         if (imagen) await File.WriteAllBytesAsync(Path.Combine(Directorio, nombre + ".jpg"), Contenido);
         ServicioDeModelos servicio = Servicio();
         await servicio.AltaDeModeloAsync(new FichaDeModelo(
-            new DatosDeModelo(nombre, "auditoría aislada H04", 100, DateTime.Today.AddDays(10), imagen ? nombre + ".jpg" : ""), 2),
+            new DatosDeModelo(nombre, "prueba aislada H04", 100, DateTime.Today.AddDays(10), imagen ? nombre + ".jpg" : ""), 2),
             new Usuario(Autor, Clave));
         return servicio;
     }
