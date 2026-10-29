@@ -13,7 +13,8 @@ internal static class Program
     private const string OrdenDeSalida = "salir";
     private const int IntentosDeConexionConLaBase = 15;
     private static readonly TimeSpan DemoraEntreIntentos = TimeSpan.FromSeconds(2);
-    // Corto a propósito: docker stop manda SIGKILL a los 10 s y el cierre de las conexiones va antes.
+    // Corto a propósito: el cierre de las conexiones va antes y todo tiene que entrar en los 20 s de
+    // gracia que fijan Compose y la guía (un docker stop sin -t solo da 10 s antes del SIGKILL).
     private static readonly TimeSpan EsperaMaximaDeResoluciones = TimeSpan.FromSeconds(3);
 
     private static async Task<int> Main()
