@@ -180,6 +180,17 @@ iniciar el servidor.
   comprobantes. Para conservarlos igual, define `BORRAR_DATOS_TRAS_CIERRE_INSEGURO=false` en la
   terminal o, con Docker, en el archivo `.env`.
 
+La marca `.servidor-en-ejecucion`, en la carpeta de comprobantes, se retira únicamente después de
+una ejecución y un cierre completos. Si falla la recuperación, el servidor no acepta clientes y
+conserva esa marca para reintentar en el próximo arranque. La limpieza de comprobantes no la borra.
+Si MySQL ya confirmó el borrado pero quedan archivos sin eliminar, la base permanece vacía y el
+siguiente arranque repite la limpieza. No hay una transacción conjunta entre MySQL y los archivos.
+Un fallo o cancelación durante la inicialización, después de crear la marca, también la conserva;
+si ocurre antes de crearla, no se crea una nueva. El valor predeterminado de borrado sigue siendo `true`.
+
+La [recuperación tras un cierre inseguro](docs/recuperacion-cierre-inseguro.md) describe los estados, pruebas y límites. La
+prueba aislada se ejecuta con `pwsh -File Servidor.Tests/Probar-Docker.ps1 -Recuperacion`.
+
 ## Documentación
 
 - [Documento de la entrega 2](docs/Obligatorio2-Edison.pdf) (PDF) y su [fuente editable](docs/Obligatorio2-Edison.docx) (Word).

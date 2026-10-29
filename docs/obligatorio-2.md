@@ -90,6 +90,20 @@ una transacción y después los archivos. La variable `BORRAR_DATOS_TRAS_CIERRE_
 `true` por defecto, permite desactivar ese borrado y conservar los datos también tras un cierre
 inseguro.
 
+La marca no es un comprobante y se excluye del borrado de esa carpeta. Si falla la limpieza SQL,
+la transacción revierte y la marca se conserva. Si SQL ya confirmó pero no se pueden borrar
+imágenes o comprobantes, el arranque termina con error antes de aceptar clientes; los archivos
+pendientes y la marca quedan para repetir la limpieza al iniciar otra vez. El mensaje de limpieza
+completada se emite solo después de terminar ambas partes. No hay atomicidad entre base y disco.
+
+El `finally` libera recursos también cuando falla la inicialización: por sí solo no acredita un
+cierre seguro. La marca solo se retira después de iniciar el listener, recibir la salida ordenada
+y terminar el cierre de clientes y resoluciones dentro de sus límites. Un error o cancelación
+después de crearla la conserva, aunque todavía no se hayan aceptado clientes. Un error anterior a
+su creación no agrega una marca; una marca previa se mantiene. Esto permite reintentar sin
+reconstruirla manualmente, una vez resuelto el fallo técnico. Con `false` se mantiene la política
+de conservación. Ver [estados y verificación de la recuperación](recuperacion-cierre-inseguro.md).
+
 ### 3.2 Configuración y persistencia
 
 La configuración pasó de `App.config` a variables de entorno. Esto permite usar las mismas
