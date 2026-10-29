@@ -142,8 +142,13 @@ iniciar el servidor.
 ## Cerrar la aplicación
 
 - Cliente: elegir **Salir** en el menú.
-- Servidor ejecutado localmente: escribir `salir` en su consola.
-- Aplicación completa con Docker: ejecutar `docker compose stop`.
+- Servidor ejecutado localmente: escribir `salir` en su consola o presionar Ctrl+C. Es un cierre
+  seguro y conserva todos los datos.
+- Aplicación completa con Docker: ejecutar `docker compose stop`. También es un cierre seguro.
+- Cerrar la ventana del servidor, matar el proceso o cortar la energía es un cierre inseguro: en el
+  próximo arranque el servidor descarta usuarios, modelos, reservas, historial, imágenes y
+  comprobantes. Para conservarlos igual, define `BORRAR_DATOS_TRAS_CIERRE_INSEGURO=false` en la
+  terminal o, con Docker, en el archivo `.env`.
 
 ## Documentación
 
