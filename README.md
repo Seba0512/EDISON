@@ -49,7 +49,7 @@ docker compose logs -f servidor
 Cuando muestre `Servidor escuchando en 0.0.0.0:8080`, abre un cliente:
 
 ```powershell
-docker compose run --rm --build cliente
+docker compose run --rm --no-deps --build cliente
 ```
 
 Para utilizar varios clientes a la vez, repite el último comando en otra terminal.
