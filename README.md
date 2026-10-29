@@ -40,13 +40,39 @@ y el servidor:
 docker compose up -d --build
 ```
 
-Espera unos segundos y abre un cliente:
+Para seguir el registro del servidor mientras corre:
+
+```powershell
+docker compose logs -f servidor
+```
+
+Cuando muestre `Servidor escuchando en 0.0.0.0:8080`, abre un cliente:
 
 ```powershell
 docker compose run --rm --build cliente
 ```
 
 Para utilizar varios clientes a la vez, repite el último comando en otra terminal.
+
+### Cliente en otra computadora
+
+El servidor publica el puerto 8080 en la máquina que lo ejecuta. En esa máquina, obtén su IP con
+`ipconfig` y permite el puerto 8080 en el firewall. En la otra computadora, dentro de la misma red,
+apunta el cliente a esa IP en lugar de `servidor` o `127.0.0.1`.
+
+Con .NET instalado:
+
+```powershell
+$env:SERVIDOR_HOST = '192.168.1.20'   # IP de la máquina del servidor
+dotnet run --project Cliente
+```
+
+Con Docker, construye la imagen del cliente en esa computadora y ejecútala en la red por defecto:
+
+```powershell
+docker build -f Cliente/Dockerfile -t edison-cliente:local .
+docker run --rm -it -e SERVIDOR_HOST=192.168.1.20 -e SERVIDOR_PUERTO=8080 edison-cliente:local
+```
 
 ## Ejecutar desde Rider o con .NET
 
@@ -64,6 +90,10 @@ docker run -d --name edison-mysql -p 3306:3306 `
 ```
 
 Si ya existe y está detenido, inícialo con `docker start edison-mysql`. Espera a que termine de iniciar.
+
+Las credenciales `root` y `edison` de ese comando son solo para desarrollo local y coinciden con la
+cadena de conexión por defecto del servidor. Para usar otras, define `MYSQL_CADENA_CONEXION` en la
+terminal antes de ejecutar el servidor.
 
 Con MySQL iniciado y las migraciones actualizadas, ejecuta el servidor:
 

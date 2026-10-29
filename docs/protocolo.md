@@ -44,8 +44,12 @@ Todo el código del protocolo está en `Common/` y lo comparten cliente y servid
 | `LargoMaximoDeArchivo` | 10 MiB | Tamaño máximo de una imagen |
 | `TransferenciaPorPartes.LargoDeParte` | 32 KiB | Tamaño de cada parte de un archivo |
 
-En la entrega 1 estos valores estaban en el App.config. Ahora son constantes del protocolo: no
-dependen del entorno, y cliente y servidor tienen que usar los mismos.
+En la entrega 1 estos valores estaban en el App.config. Ahora son constantes del código. Los dos
+límites de tamaño son reglas del protocolo: no dependen del entorno y cliente y servidor tienen que
+usar los mismos, porque quien recibe rechaza lo que los supere. El tamaño de parte, en cambio, es
+solo el buffer con el que cada lado lee y escribe: quien recibe lee hasta completar el largo
+anunciado, así que podría diferir entre ambos sin afectar el protocolo. Se mantiene como constante
+por simplicidad.
 
 ## Campos dentro de DATOS
 
@@ -94,6 +98,9 @@ respuesta es `ER`.
 | 21 | Cancelar reserva | `idReserva` | Mensaje de confirmación |
 | 22 | Mis reservas | vacío | Lista: `id#modelo#estado#creacion#ultimaActualizacion` |
 | 30 | Historial | vacío | Lista: `tipo#detalle#fechaHora` |
+
+Los comandos sin parámetros (03, 22 y 30) exigen DATOS vacío: si llega contenido, el servidor
+responde `ER` y la conexión sigue, porque la trama ya se consumió entera.
 
 Los estados de reserva viajan como texto: `Pendiente`, `Confirmada`, `Rechazada` o `Cancelada`.
 
