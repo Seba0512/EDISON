@@ -88,6 +88,40 @@ internal sealed class ComprobantesEnDisco : IGeneradorDeComprobantes
         }
     }
 
+    // Arranque después de un cierre inseguro, con la base ya vacía: los comprobantes pertenecen a
+    // reservas que ya no existen y, si quedaran, chocarían con la numeración de las próximas.
+    // Devuelve cuántas entradas no se pudieron borrar.
+    public int BorrarTodos()
+    {
+        if (!Directory.Exists(_directorio))
+        {
+            return 0;
+        }
+
+        int sinBorrar = 0;
+        foreach (string entrada in Directory.EnumerateFileSystemEntries(_directorio))
+        {
+            try
+            {
+                if (Directory.Exists(entrada))
+                {
+                    Directory.Delete(entrada, recursive: true);
+                }
+                else
+                {
+                    File.Delete(entrada);
+                }
+            }
+            catch (Exception excepcion) when (excepcion is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"No se pudo borrar '{entrada}': {excepcion.Message}");
+                sinBorrar++;
+            }
+        }
+
+        return sinBorrar;
+    }
+
     private static async Task VerificarExistenteAsync(string ruta, string texto, CancellationToken token)
     {
         bool coincide = new FileInfo(ruta).Length == Codificacion.GetByteCount(texto)
