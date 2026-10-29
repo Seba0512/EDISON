@@ -12,7 +12,7 @@ una aplicación Cliente. Las reservas aprobadas generan un comprobante.
 | `Cliente/` | Aplicación de consola para utilizar el sistema |
 | `Common/` | Código compartido entre Cliente y Servidor |
 | `db/` | Preparación y actualización de la base de datos |
-| `docs/` | Documentación del trabajo, protocolo y diagramas |
+| `docs/` | Documentación del trabajo y protocolo |
 
 ## Requisitos
 
@@ -155,4 +155,3 @@ iniciar el servidor.
 - [Documento de la entrega 2](docs/Obligatorio2-Edison.pdf) (PDF) y su [fuente editable](docs/Obligatorio2-Edison.docx) (Word).
 - [Notas de trabajo de la entrega 2](docs/obligatorio-2.md).
 - [Especificación del protocolo](docs/protocolo.md).
-- [Diagramas PlantUML](docs/uml/).

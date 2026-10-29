@@ -29,7 +29,7 @@ Se mantiene el protocolo propio de comunicación mediante streams. No se usan `T
 `BinaryFormatter` ni herramientas de serialización como JSON.
 
 Las instrucciones para iniciar, cerrar y actualizar la aplicación están en el [README](../README.md).
-La [especificación del protocolo](protocolo.md) y los [diagramas](uml/) complementan este documento.
+La [especificación del protocolo](protocolo.md) complementa este documento.
 
 ## 2. Correcciones de la primera entrega
 
