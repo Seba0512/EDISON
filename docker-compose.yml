@@ -20,7 +20,9 @@ services:
           -u "$${MYSQL_USER}" --database="$${MYSQL_DATABASE}"
           --execute="SELECT 1 FROM usuarios LIMIT 0; SELECT 1 FROM modelos LIMIT 0;
           SELECT numero_comprobante FROM reservas LIMIT 0; SELECT 1 FROM actividades LIMIT 0;
-          SELECT ultimo_numero FROM secuencias_comprobantes LIMIT 0;"
+          SELECT ultimo_numero FROM secuencias_comprobantes LIMIT 0;
+          SELECT precio_reserva, id_pago_en_curso FROM reservas LIMIT 0;
+          SELECT 1 FROM ventas LIMIT 0; SELECT 1 FROM eventos_salientes LIMIT 0;"
       interval: 3s
       timeout: 5s
       retries: 30
