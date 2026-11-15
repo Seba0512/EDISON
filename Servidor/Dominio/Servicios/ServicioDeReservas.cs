@@ -144,10 +144,10 @@ public class ServicioDeReservas
         try
         {
             Reserva reserva = await _reservas.BuscarAsync(idReserva)
-                ?? throw new DominioException($"No existe la reserva {idReserva}");
+                ?? throw new RecursoInexistenteException($"No existe la reserva {idReserva}");
             if (!reserva.FueHechaPor(solicitante.NombreUsuario))
             {
-                throw new DominioException("Solo se pueden cancelar las reservas propias");
+                throw new AccesoDenegadoException("Solo se pueden cancelar las reservas propias");
             }
 
             bool estabaPendiente = reserva.EstaPendiente;
@@ -176,10 +176,10 @@ public class ServicioDeReservas
         try
         {
             Reserva reserva = await _reservas.BuscarAsync(idReserva)
-                ?? throw new DominioException($"No existe la reserva {idReserva}");
+                ?? throw new RecursoInexistenteException($"No existe la reserva {idReserva}");
             if (!reserva.FueHechaPor(solicitante.NombreUsuario))
             {
-                throw new DominioException("Solo se puede descargar el comprobante de las reservas propias");
+                throw new AccesoDenegadoException("Solo se puede descargar el comprobante de las reservas propias");
             }
 
             return reserva.TomarDatosDeComprobante()
@@ -229,7 +229,7 @@ public class ServicioDeReservas
             int disponibles = modelo.Stock - await _reservas.ContarConfirmadasAsync(modelo.Id);
             if (disponibles > 0)
             {
-                reserva.Confirmar(modelo.Datos.Precio);
+                reserva.Confirmar();
                 // Solo una confirmación cuenta como compra en el historial. Un rechazo no registra nada.
                 await _reservas.ActualizarEstadoAsync(
                     reserva, Actividad.Compra(reserva.NombreDelModelo()));

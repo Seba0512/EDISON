@@ -20,7 +20,8 @@ int aprobadas = 0;
 int omitidas = 0;
 IEnumerable<Prueba> casos = args.Length > 0 ? RecuperacionComprobantesTests.Casos()
     : Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(NumeracionComprobantesTests.Casos())
-        .Concat(CierreInseguroTests.Casos()).Concat(RecuperacionComprobantesTests.Casos());
+        .Concat(CierreInseguroTests.Casos()).Concat(RecuperacionComprobantesTests.Casos())
+        .Concat(ReservaVentaTests.Casos());
 foreach (var prueba in casos)
 {
     if (prueba.SoloWindows && !OperatingSystem.IsWindows())

@@ -7,7 +7,7 @@ namespace Servidor.Persistencia;
 internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
 {
     private const string Columnas =
-        "id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion, precio_aprobado, fecha_aprobacion, numero_comprobante";
+        "id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion, precio_aprobado, fecha_aprobacion, numero_comprobante, precio_reserva, id_pago_en_curso";
 
     private readonly FabricaDeConexionesMysql _conexiones;
 
@@ -22,7 +22,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
         await using (MySqlCommand comando = new(
             $"INSERT INTO reservas ({Columnas}) " +
-            "VALUES (@id, @usuario, @modeloId, @nombreModelo, @estado, @fechaCreacion, @ultimaActualizacion, @precioAprobado, @fechaAprobacion, @numeroComprobante)",
+            "VALUES (@id, @usuario, @modeloId, @nombreModelo, @estado, @fechaCreacion, @ultimaActualizacion, @precioAprobado, @fechaAprobacion, @numeroComprobante, @precioReserva, @idPagoEnCurso)",
             conexion,
             transaccion))
         {
@@ -36,6 +36,8 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             comando.Parameters.AddWithValue("@precioAprobado", reserva.PrecioAprobado);
             comando.Parameters.AddWithValue("@fechaAprobacion", reserva.FechaAprobacion);
             comando.Parameters.AddWithValue("@numeroComprobante", reserva.NumeroComprobante);
+            comando.Parameters.AddWithValue("@precioReserva", reserva.PrecioReservado);
+            comando.Parameters.AddWithValue("@idPagoEnCurso", reserva.IdPagoEnCurso?.ToString());
             await comando.ExecuteNonQueryAsync();
         }
 
@@ -63,7 +65,8 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             "UPDATE reservas SET estado = @estado, ultima_actualizacion = @ultimaActualizacion, " +
             "precio_aprobado = COALESCE(precio_aprobado, @precioAprobado), " +
             "fecha_aprobacion = COALESCE(fecha_aprobacion, @fechaAprobacion), " +
-            "numero_comprobante = COALESCE(numero_comprobante, @numeroComprobante) WHERE id = @id",
+            "numero_comprobante = COALESCE(numero_comprobante, @numeroComprobante), " +
+            "id_pago_en_curso = @idPagoEnCurso WHERE id = @id",
             conexion,
             transaccion))
         {
@@ -73,6 +76,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             comando.Parameters.AddWithValue("@precioAprobado", reserva.PrecioAprobado);
             comando.Parameters.AddWithValue("@fechaAprobacion", reserva.FechaAprobacion);
             comando.Parameters.AddWithValue("@numeroComprobante", numero);
+            comando.Parameters.AddWithValue("@idPagoEnCurso", reserva.IdPagoEnCurso?.ToString());
             await comando.ExecuteNonQueryAsync();
         }
 
@@ -187,6 +191,8 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
             lector.GetDateTime(6),
             lector.IsDBNull(7) ? null : lector.GetDecimal(7),
             lector.IsDBNull(8) ? null : lector.GetDateTime(8),
-            lector.IsDBNull(9) ? null : lector.GetInt64(9));
+            lector.IsDBNull(9) ? null : lector.GetInt64(9),
+            lector.GetDecimal(10),
+            lector.IsDBNull(11) ? null : lector.GetGuid(11));
     }
 }

@@ -104,9 +104,9 @@ internal static class ComprobantesMysqlTests
             Exigir(anterior.NumeroComprobante is null && File.Exists(Ruta(Autor, id)),
                 "La migración no debe renombrar ni numerar de nuevo los comprobantes anteriores");
         }
-        Reserva nueva = Reserva.Restaurar(Guid.NewGuid(), Autor, null, ModeloMigrado, EstadoDeReserva.Pendiente, fecha, fecha);
+        Reserva nueva = Reserva.Restaurar(Guid.NewGuid(), Autor, null, ModeloMigrado, EstadoDeReserva.Pendiente, fecha, fecha, precioReservado: 100);
         await repositorio.AgregarAsync(nueva, Actividad.ReservaCreada(ModeloMigrado));
-        nueva.Confirmar(100);
+        nueva.Confirmar();
         await repositorio.ActualizarEstadoAsync(nueva, Actividad.Compra(ModeloMigrado));
         Reserva persistida = (await repositorio.BuscarAsync(nueva.Id))!;
         Exigir(persistida.NumeroComprobante == 3, "La nueva aprobación debe continuar después de las dos históricas");
@@ -235,11 +235,12 @@ internal static class ComprobantesMysqlTests
             // Filas nuevas y aisladas: inyecta la fracción al guardar, sin cambiar el reloj del dominio.
             DateTime fecha = limite.AddMilliseconds(milisegundos);
             Reserva pendiente = Reserva.Restaurar(Guid.NewGuid(), Autor, null, e.Nombre,
-                EstadoDeReserva.Pendiente, limite.AddSeconds(-2), limite.AddSeconds(-2));
+                EstadoDeReserva.Pendiente, limite.AddSeconds(-2), limite.AddSeconds(-2), precioReservado: 100);
             await e.Reservas.AgregarAsync(pendiente, Actividad.ReservaCreada(e.Nombre));
-            pendiente.Confirmar(100);
+            pendiente.Confirmar();
             Reserva aprobacion = Reserva.Restaurar(pendiente.Id, Autor, null, e.Nombre,
-                pendiente.Estado, pendiente.FechaCreacion, fecha, pendiente.PrecioAprobado, fecha);
+                pendiente.Estado, pendiente.FechaCreacion, fecha, pendiente.PrecioAprobado, fecha,
+                precioReservado: pendiente.PrecioReservado);
             await e.Reservas.ActualizarEstadoAsync(aprobacion, Actividad.Compra(e.Nombre));
             Reserva persistida = (await e.Reservas.BuscarAsync(aprobacion.Id))!;
             DateTime esperada = milisegundos >= 500 ? limite.AddSeconds(1) : limite;
@@ -273,7 +274,7 @@ internal static class ComprobantesMysqlTests
         await e.CrearModelo();
         Guid id = await e.Servicio.SolicitarReservaAsync(e.Nombre, e.Usuario);
         Reserva r = (await e.Reservas.BuscarAsync(id))!;
-        r.Confirmar(100);
+        r.Confirmar();
         await Sql("CREATE TRIGGER recibos_falla_compra BEFORE INSERT ON actividades FOR EACH ROW BEGIN " +
             "IF NEW.tipo='Compra' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Compra rechazada para probar rollback'; END IF; END");
         try
@@ -392,9 +393,9 @@ internal static class ComprobantesMysqlTests
         {
             Guid id = Guid.Parse($"00000000-0000-0000-0001-{indice:D12}");
             DateTime fecha = new(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
-            Reserva r = Reserva.Restaurar(id, Autor, modelo.Id, e.Nombre, EstadoDeReserva.Pendiente, fecha, fecha);
+            Reserva r = Reserva.Restaurar(id, Autor, modelo.Id, e.Nombre, EstadoDeReserva.Pendiente, fecha, fecha, precioReservado: 100);
             await e.Reservas.AgregarAsync(r, Actividad.ReservaCreada(e.Nombre));
-            r.Confirmar(100);
+            r.Confirmar();
             await e.Reservas.ActualizarEstadoAsync(r, Actividad.Compra(e.Nombre));
             return (await e.Reservas.BuscarAsync(id))!;
         }
