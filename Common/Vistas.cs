@@ -41,15 +41,18 @@ public static class EstadosDeReserva
     public const string Confirmada = "Confirmada";
     public const string Cancelada = "Cancelada";
     public const string Rechazada = "Rechazada";
+    public const string Vendida = "Vendida";
 
+    // Una confirmada con un pago en curso tampoco se puede cancelar, pero eso lo responde el servidor.
     public static bool SePuedeCancelar(string estado)
     {
         return estado is Pendiente or Confirmada;
     }
 
-    // Solo una reserva aprobada tiene comprobante; una cancelada pudo aprobarse antes y conservarlo.
+    // Solo una reserva aprobada tiene comprobante; una cancelada pudo aprobarse antes y conservarlo,
+    // y una vendida se aprobó antes de pagarse.
     public static bool PuedeTenerComprobante(string estado)
     {
-        return estado is Confirmada or Cancelada;
+        return estado is Confirmada or Cancelada or Vendida;
     }
 }
