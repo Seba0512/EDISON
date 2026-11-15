@@ -88,8 +88,8 @@ internal static class IntegracionMysql
         }
 
         ServicioDeModelos bloqueado = await CrearModelo("h04reservado");
-        await Sql("INSERT INTO reservas (id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion) " +
-            "SELECT UUID(), creador, id, nombre, 'Pendiente', UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM modelos WHERE nombre='h04reservado'");
+        await Sql("INSERT INTO reservas (id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion, precio_reserva) " +
+            "SELECT UUID(), creador, id, nombre, 'Pendiente', UTC_TIMESTAMP(), UTC_TIMESTAMP(), precio FROM modelos WHERE nombre='h04reservado'");
         bool rechazo = false;
         try { await bloqueado.EliminarModeloAsync("h04reservado", new Usuario(Autor, Clave)); }
         catch (DominioException) { rechazo = true; }

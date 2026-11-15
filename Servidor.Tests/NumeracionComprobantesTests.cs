@@ -129,12 +129,12 @@ internal static class NumeracionComprobantesTests
         // Aísla la atomicidad del repositorio: conexiones independientes, sin compartir candado C#.
         DateTime ahora = DateTime.UtcNow;
         Reserva Pendiente(string nombre) => Reserva.Restaurar(Guid.NewGuid(), juan.NombreUsuario, null, nombre,
-            EstadoDeReserva.Pendiente, ahora, ahora);
+            EstadoDeReserva.Pendiente, ahora, ahora, precioReservado: 100);
         Reserva[] simultaneas = Enumerable.Range(0, 20).Select(_ => Pendiente("Concurrente")).ToArray();
         foreach (Reserva r in simultaneas) await reservas.AgregarAsync(r, Actividad.ReservaCreada(r.NombreModelo));
         await Task.WhenAll(simultaneas.Select(async r =>
         {
-            r.Confirmar(100);
+            r.Confirmar();
             await new MysqlRepositorioDeReservas(conexiones).ActualizarEstadoAsync(r, Actividad.Compra(r.NombreModelo));
         }));
         Reserva[] persistidas = await Task.WhenAll(simultaneas.Select(async r => (await reservas.BuscarAsync(r.Id))!));
@@ -151,7 +151,7 @@ internal static class NumeracionComprobantesTests
         bool fallo = false;
         try
         {
-            fallida.Confirmar(100);
+            fallida.Confirmar();
             try { await reservas.ActualizarEstadoAsync(fallida, Actividad.Compra(fallida.NombreModelo)); }
             catch (MySqlException) { fallo = true; }
         }
@@ -159,7 +159,7 @@ internal static class NumeracionComprobantesTests
         Reserva restaurada = (await reservas.BuscarAsync(fallida.Id))!;
         Exigir(fallo && restaurada.Estado == EstadoDeReserva.Pendiente && restaurada.NumeroComprobante is null,
             "El fallo de Compra debe revertir estado y número");
-        restaurada.Confirmar(100);
+        restaurada.Confirmar();
         await reservas.ActualizarEstadoAsync(restaurada, Actividad.Compra(restaurada.NombreModelo));
         Exigir((await reservas.BuscarAsync(restaurada.Id))!.NumeroComprobante == 1, "El rollback no debe consumir el número 001");
         Console.WriteLine("PASS | N06 MySQL: rollback conjunto de número, aprobación y Compra; reintento recibe 001");

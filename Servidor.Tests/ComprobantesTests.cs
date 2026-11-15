@@ -463,7 +463,8 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     }
     private Reserva Copiar(Reserva r, long? numero = null) => Reserva.Restaurar(r.Id, r.NombreSolicitante, r.ModeloId, r.NombreModelo, r.Estado,
         PersistirFecha(r.FechaCreacion), PersistirFecha(r.UltimaActualizacion), r.PrecioAprobado,
-        r.FechaAprobacion is DateTime fecha ? PersistirFecha(fecha) : null, numero ?? r.NumeroComprobante);
+        r.FechaAprobacion is DateTime fecha ? PersistirFecha(fecha) : null, numero ?? r.NumeroComprobante,
+        r.PrecioReservado, r.IdPagoEnCurso);
     public Task AgregarAsync(Reserva r, Actividad actividad)
     {
         lock (_sincronizacion) { _reservas.Add(r.Id, Copiar(r)); UltimaAgregada = r.Id; }

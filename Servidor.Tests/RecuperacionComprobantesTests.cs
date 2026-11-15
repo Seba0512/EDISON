@@ -40,7 +40,8 @@ internal static class RecuperacionComprobantesTests
         {
             DatosDeComprobante d = Datos(i);
             return Reserva.Restaurar(d.IdReserva, d.NombreSolicitante, 42, d.NombreModelo,
-                EstadoDeReserva.Confirmada, d.FechaSolicitud, d.FechaAprobacion, d.Precio, d.FechaAprobacion, d.NumeroComprobante);
+                EstadoDeReserva.Confirmada, d.FechaSolicitud, d.FechaAprobacion, d.Precio, d.FechaAprobacion, d.NumeroComprobante,
+                d.Precio);
         }).ToArray();
         foreach (Reserva r in filas) await e.Reservas.AgregarAsync(r, Actividad.ReservaCreada(r.NombreModelo));
         foreach (Reserva r in filas.Take(6)) await e.Disco.GenerarAsync(r.TomarDatosDeComprobante()!);
