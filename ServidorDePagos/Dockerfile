@@ -4,14 +4,15 @@
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS restore
 WORKDIR /src
 COPY Common/Common.csproj Common/
+COPY Contratos/Contratos.csproj Contratos/
 COPY ServidorDePagos/ServidorDePagos.csproj ServidorDePagos/
 RUN dotnet restore ServidorDePagos/ServidorDePagos.csproj
 
-# Etapa 2 - publish: el código fuente y el .proto, que el proyecto incluye por link desde
-# Contratos/Protos (§6) para generar el cliente gRPC del servidor principal.
+# Etapa 2 - publish: el código fuente y Contratos completo, que el proyecto referencia y del que
+# incluye por link el .proto (§6) para generar el cliente gRPC del servidor principal.
 FROM restore AS build
 COPY Common/ Common/
-COPY Contratos/Protos/ Contratos/Protos/
+COPY Contratos/ Contratos/
 COPY ServidorDePagos/ ServidorDePagos/
 RUN dotnet publish ServidorDePagos/ServidorDePagos.csproj -c Release --no-restore -o /app/publish /p:UseAppHost=false
 
