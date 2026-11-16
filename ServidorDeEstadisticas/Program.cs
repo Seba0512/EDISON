@@ -4,11 +4,12 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using ServidorDeEstadisticas;
 using ServidorDeEstadisticas.Aplicacion;
 using ServidorDeEstadisticas.Dominio;
+using ServidorDeEstadisticas.Grpc;
 using ServidorDeEstadisticas.Infraestructura;
 
 // Servidor de estadísticas (SEC): proyecta los eventos de RabbitMQ en cifras comerciales (SEC1,
-// SEC2) y las expone por gRPC (§10.3). Este archivo solo arma las piezas (wiring). El servicio
-// gRPC Estadisticas y el seguimiento en vivo se suman en el día 3 del plan.
+// SEC2) y las expone por gRPC (§10.3), incluido el seguimiento en vivo de un modelo con server
+// streaming (CA1). Este archivo solo arma las piezas (wiring).
 Console.OutputEncoding = Encoding.UTF8;
 try
 {
@@ -32,7 +33,18 @@ static WebApplication Construir(string[] args, ConfiguracionServidorDeEstadistic
     WebApplicationBuilder constructor = WebApplication.CreateBuilder(args);
     ConfigurarKestrel(constructor.WebHost);
     RegistrarAplicacion(constructor.Services, configuracion);
-    return constructor.Build();
+    WebApplication aplicacion = constructor.Build();
+    aplicacion.MapGrpcService<EstadisticasGrpc>();
+    CerrarSuscripcionesAlDetener(aplicacion);
+    return aplicacion;
+}
+
+// Un stream de seguimiento no termina solo: al apagar, se completan todas las suscripciones para
+// que los streams cierren en orden y el host no espere hasta agotar su plazo de cierre.
+static void CerrarSuscripcionesAlDetener(WebApplication aplicacion)
+{
+    CentralDeSuscripciones suscripciones = aplicacion.Services.GetRequiredService<CentralDeSuscripciones>();
+    aplicacion.Lifetime.ApplicationStopping.Register(suscripciones.CerrarTodas);
 }
 
 // gRPC sin TLS (h2c): el endpoint acepta solo HTTP/2, si no el cliente falla (trampa 15). En Docker
@@ -59,8 +71,10 @@ static void RegistrarAplicacion(IServiceCollection servicios, ConfiguracionServi
     servicios.AddSingleton(configuracion.Rabbit);
     servicios.AddSingleton(new FabricaDeConexionesMysql(configuracion.CadenaDeConexion));
     servicios.AddSingleton<IAlmacenDeEstadisticas, MysqlAlmacenDeEstadisticas>();
+    servicios.AddSingleton<IConsultasDeEstadisticas, MysqlConsultasDeEstadisticas>();
     servicios.AddSingleton<ProyeccionDeEventos>();
+    servicios.AddSingleton<CentralDeSuscripciones>();
     servicios.AddHostedService<EsperaDeLaBaseDeDatos>();
     servicios.AddHostedService<ConsumidorDeEventos>();
-    servicios.AddGrpc();
+    servicios.AddGrpc(opciones => opciones.Interceptors.Add<InterceptorDeErrores>());
 }

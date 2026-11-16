@@ -29,8 +29,7 @@ internal sealed class EstadisticaDeModelo
 
     public static EstadisticaDeModelo Nueva(string? modelo)
     {
-        return new EstadisticaDeModelo(new DatosDeEstadistica(
-            NombreValidado(modelo), 0, 0, 0, 0m, false, DateTime.MinValue));
+        return new EstadisticaDeModelo(DatosDeEstadistica.SinMovimientos(NombreValidado(modelo)));
     }
 
     public static EstadisticaDeModelo Restaurar(DatosDeEstadistica datos) => new(datos);
@@ -98,9 +97,22 @@ internal sealed class EstadisticaDeModelo
     }
 }
 
-// Foto de las cifras para persistirlas o exponerlas, sin comportamiento.
+// Foto de las cifras para persistirlas o exponerlas.
 internal sealed record DatosDeEstadistica(string Modelo, int ReservasConfirmadas,
-    int ReservasCanceladas, int Ventas, decimal Facturado, bool Eliminado, DateTime Actualizada);
+    int ReservasCanceladas, int Ventas, decimal Facturado, bool Eliminado, DateTime Actualizada)
+{
+    // Las cifras de un modelo solo crecen (no hay devoluciones y las confirmaciones son históricas),
+    // así que una foto es más nueva que otra si alguna cifra subió. Permite descartar un aviso
+    // atrasado que llega después de una foto que ya lo incluía.
+    public bool AvanzaSobre(DatosDeEstadistica anterior)
+        => ReservasConfirmadas > anterior.ReservasConfirmadas
+           || ReservasCanceladas > anterior.ReservasCanceladas
+           || Ventas > anterior.Ventas
+           || Facturado > anterior.Facturado;
+
+    public static DatosDeEstadistica SinMovimientos(string modelo)
+        => new(modelo, 0, 0, 0, 0m, false, DateTime.MinValue);
+}
 
 internal sealed class EstadisticaInvalidaException : Exception
 {
