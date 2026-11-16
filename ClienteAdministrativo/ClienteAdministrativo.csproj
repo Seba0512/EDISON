@@ -25,4 +25,8 @@
       <Protobuf Include="..\Contratos\Protos\edison_principal.proto" GrpcServices="Client" Link="Protos\edison_principal.proto" />
     </ItemGroup>
 
+    <ItemGroup>
+      <InternalsVisibleTo Include="ClienteAdministrativo.Tests" />
+    </ItemGroup>
+
 </Project>
