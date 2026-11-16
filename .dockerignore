@@ -45,3 +45,6 @@
 **/*.pem
 **/*.key
 **/appsettings.local.json
+# Docker lee el Dockerfile aparte del contexto. Excluirlo evita que editar un Dockerfile invalide
+# la capa del código fuente (COPY Proyecto/) de esa imagen.
+**/Dockerfile*
