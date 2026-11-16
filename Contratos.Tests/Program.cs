@@ -7,7 +7,8 @@ using Contratos.Tests;
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 Console.WriteLine(
     $"Pruebas de los contratos | {RuntimeInformation.OSDescription} | .NET {Environment.Version}");
-IEnumerable<Prueba> casos = FirmaDeWebhookTests.Casos().Concat(FormatoDeEventoTests.Casos());
+IEnumerable<Prueba> casos = FirmaDeWebhookTests.Casos().Concat(FormatoDeEventoTests.Casos())
+    .Concat(PoliticaDeUrlDeWebhookTests.Casos());
 if (args.Contains("--rabbit"))
 {
     casos = casos.Concat(TopologiaRabbitTests.Casos());
