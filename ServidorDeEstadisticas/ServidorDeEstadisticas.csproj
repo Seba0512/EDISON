@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\Contratos\Contratos.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <PackageReference Include="Grpc.AspNetCore" Version="2.85.0" />
+      <PackageReference Include="MySqlConnector" Version="2.6.2" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <Protobuf Include="..\Contratos\Protos\estadisticas.proto" GrpcServices="Server" Link="Protos\estadisticas.proto" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <InternalsVisibleTo Include="ServidorDeEstadisticas.Tests" />
+    </ItemGroup>
+
+</Project>

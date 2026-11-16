@@ -29,6 +29,27 @@ services:
       retries: 30
       start_period: 30s
     stop_grace_period: 30s
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    # Nombre de nodo fijo: RabbitMQ guarda sus datos por nodo, y con el hostname aleatorio del
+    # contenedor perdería colas y mensajes durables al recrearlo.
+    hostname: edison-rabbit
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USUARIO:?Copiar .env.example a .env y definir RABBITMQ_USUARIO}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_CLAVE:?Copiar .env.example a .env y definir RABBITMQ_CLAVE}
+    ports:
+      - "${RABBITMQ_PUERTO_HOST:-5672}:5672"
+      # Panel de administración: http://localhost:15672 (colas, mensajes y consumidores).
+      - "${RABBITMQ_PANEL_PUERTO_HOST:-15672}:15672"
+    volumes:
+      - rabbitmq-datos:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    stop_grace_period: 20s
 
   servidor:
     build:
@@ -73,3 +94,4 @@ services:
 
 volumes:
   mysql-datos:
+  rabbitmq-datos:
