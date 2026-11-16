@@ -7,4 +7,8 @@ public sealed class DatosInvalidosException : DominioException
     public DatosInvalidosException(string mensaje) : base(mensaje)
     {
     }
+
+    public DatosInvalidosException(string mensaje, Exception causaOriginal) : base(mensaje, causaOriginal)
+    {
+    }
 }

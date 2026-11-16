@@ -12,6 +12,26 @@ internal static class Verificaciones
         }
     }
 
+    // Espera a que se cumpla algo que pasa en segundo plano (el procesador de pagos).
+    public static Task EsperarAsync(Func<bool> condicion)
+    {
+        return EsperarAsync(() => Task.FromResult(condicion()));
+    }
+
+    public static async Task EsperarAsync(Func<Task<bool>> condicion)
+    {
+        DateTime limite = DateTime.UtcNow.AddSeconds(5);
+        while (!await condicion())
+        {
+            if (DateTime.UtcNow > limite)
+            {
+                throw new TimeoutException("No se cumplió la condición esperada a tiempo");
+            }
+
+            await Task.Delay(50);
+        }
+    }
+
     public static async Task<TExcepcion> Excepcion<TExcepcion>(Func<Task> accion)
         where TExcepcion : Exception
     {

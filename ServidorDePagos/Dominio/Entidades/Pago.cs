@@ -13,66 +13,75 @@ public sealed class Pago
 
     public Guid IdReserva { get; }
 
-    public string Comprador { get; }
+    public string Usuario { get; }
+
+    public string Modelo { get; }
 
     public decimal Importe { get; }
 
     public Tarjeta Tarjeta { get; }
+
+    // URL que el comprador pidió avisar al generar el comprobante (SC3). Viaja con la venta.
+    public string? UrlWebhook { get; }
 
     public EstadoDePago Estado { get; private set; }
 
     // Solo tiene valor si el pago se rechazó.
     public string? MotivoDeRechazo { get; private set; }
 
-    public DateTime FechaDeRegistro { get; }
+    public DateTime Creado { get; }
 
-    public DateTime? FechaDeResolucion { get; private set; }
+    public DateTime? Procesado { get; private set; }
 
     public bool EstaPendiente => Estado == EstadoDePago.Pendiente;
 
-    private Pago(Guid id, ReservaAPagar reserva, Tarjeta tarjeta, DateTime fechaDeRegistro)
+    public bool EstaRechazado => Estado == EstadoDePago.Rechazado;
+
+    private Pago(Guid id, ReservaAPagar reserva, DatosDelPago datos, DateTime creado)
     {
         Id = id;
         IdReserva = reserva.IdReserva;
-        Comprador = reserva.Comprador;
+        Usuario = reserva.Usuario;
+        Modelo = reserva.Modelo;
         Importe = reserva.Importe;
-        Tarjeta = tarjeta;
+        Tarjeta = datos.Tarjeta;
+        UrlWebhook = datos.UrlWebhook;
         Estado = EstadoDePago.Pendiente;
-        FechaDeRegistro = fechaDeRegistro;
+        Creado = creado;
     }
 
     // El id lo elige quien registra antes de crearlo: con ese mismo id aparta la reserva en el
     // servidor principal, así un reintento no deja dos pagos en curso.
-    public static Pago Registrar(Guid id, ReservaAPagar reserva, Tarjeta tarjeta)
+    public static Pago Registrar(Guid id, ReservaAPagar reserva, DatosDelPago datos)
     {
         ExigirIdentificador(id, "El identificador del pago no es válido");
         ExigirIdentificador(reserva.IdReserva, "El identificador de la reserva no es válido");
-        if (string.IsNullOrWhiteSpace(reserva.Comprador))
-        {
-            throw new DatosInvalidosException("El pago necesita un comprador");
-        }
-
+        ExigirTexto(reserva.Usuario, "El pago necesita un usuario");
+        ExigirTexto(reserva.Modelo, "El pago necesita el modelo de la reserva");
         if (reserva.Importe <= 0)
         {
             throw new DatosInvalidosException("El importe del pago debe ser mayor que cero");
         }
 
-        return new Pago(id, reserva with { Comprador = reserva.Comprador.Trim() }, tarjeta,
-            DateTime.UtcNow);
+        ReservaAPagar normalizada = reserva with
+        {
+            Usuario = reserva.Usuario.Trim(), Modelo = reserva.Modelo.Trim()
+        };
+        return new Pago(id, normalizada, datos, DateTime.UtcNow);
     }
 
     // Rehidrata un pago guardado. Las fechas están en UTC: la base las devuelve sin zona.
     internal static Pago Restaurar(LecturaDePago lectura)
     {
         Pago pago = new(lectura.Id,
-            new ReservaAPagar(lectura.IdReserva, lectura.Comprador, lectura.Importe),
-            Tarjeta.Restaurar(lectura.UltimosDigitosDeTarjeta),
-            DateTime.SpecifyKind(lectura.FechaDeRegistro, DateTimeKind.Utc))
+            new ReservaAPagar(lectura.IdReserva, lectura.Usuario, lectura.Modelo, lectura.Importe),
+            new DatosDelPago(Tarjeta.Restaurar(lectura.TarjetaUltimos4), lectura.UrlWebhook),
+            DateTime.SpecifyKind(lectura.Creado, DateTimeKind.Utc))
         {
             Estado = lectura.Estado,
             MotivoDeRechazo = lectura.MotivoDeRechazo
         };
-        pago.FechaDeResolucion = lectura.FechaDeResolucion is DateTime fecha
+        pago.Procesado = lectura.Procesado is DateTime fecha
             ? DateTime.SpecifyKind(fecha, DateTimeKind.Utc)
             : null;
         return pago;
@@ -80,7 +89,7 @@ public sealed class Pago
 
     public bool FueHechoPor(string nombreUsuario)
     {
-        return Comprador.Equals(nombreUsuario?.Trim(), StringComparison.OrdinalIgnoreCase);
+        return Usuario.Equals(nombreUsuario?.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     public bool SePagaConTarjetaTerminadaEn(string digitos)
@@ -100,18 +109,26 @@ public sealed class Pago
         ResultadoDeAprobacion resultado = regla.Evaluar(this);
         Estado = resultado.Aprobado ? EstadoDePago.Acreditado : EstadoDePago.Rechazado;
         MotivoDeRechazo = resultado.MotivoDeRechazo;
-        FechaDeResolucion = DateTime.UtcNow;
+        Procesado = DateTime.UtcNow;
     }
 
     public LecturaDePago TomarLectura()
     {
-        return new LecturaDePago(Id, IdReserva, Comprador, Importe, Tarjeta.UltimosDigitos, Estado,
-            MotivoDeRechazo, FechaDeRegistro, FechaDeResolucion);
+        return new LecturaDePago(Id, IdReserva, Usuario, Modelo, Importe, Tarjeta.UltimosDigitos,
+            Estado, MotivoDeRechazo, UrlWebhook, Creado, Procesado);
     }
 
     private static void ExigirIdentificador(Guid id, string mensaje)
     {
         if (id == Guid.Empty)
+        {
+            throw new DatosInvalidosException(mensaje);
+        }
+    }
+
+    private static void ExigirTexto(string? texto, string mensaje)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
         {
             throw new DatosInvalidosException(mensaje);
         }

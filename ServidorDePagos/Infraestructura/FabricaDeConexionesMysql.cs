@@ -1,7 +1,7 @@
 using Common;
 using MySqlConnector;
 
-namespace ServidorDePagos.Persistencia;
+namespace ServidorDePagos.Infraestructura;
 
 // Punto único para abrir conexiones a la base de pagos. MySqlConnector mantiene un pool, así que
 // abrir una conexión por operación es barato y evita compartirla entre pedidos concurrentes.

@@ -1,25 +1,36 @@
+using System.Text;
 using Common;
 using MySqlConnector;
 
 namespace ServidorDePagos;
 
-// Todo lo que depende del entorno llega por variables de entorno, igual que en el servidor
-// principal. Los valores por defecto sirven para correrlo fuera de Docker contra un MySQL local.
+// Todo lo que depende del entorno llega por variables de entorno (§11.3), igual que en el servidor
+// principal, y se valida al arrancar. Los valores por defecto sirven para correrlo fuera de Docker
+// contra servicios locales; los secretos no tienen valor por defecto.
 internal sealed class ConfiguracionServidorDePagos
 {
     private const string CadenaDeConexionPorDefecto =
         "Server=127.0.0.1;Port=3306;Database=pagos;User=edison;Password=edison;CharSet=utf8mb4";
-    private const int PuertoPorDefecto = 5003;
+    private const string UrlPrincipalPorDefecto = "http://localhost:5001";
+    private const int BytesMinimosDeLaClaveJwt = 32;
+    private const int DemoraMaximaEnSegundos = 300;
 
-    public int Puerto { get; private init; }
     public string CadenaDeConexion { get; private init; } = string.Empty;
+    public Uri UrlPrincipalGrpc { get; private init; } = null!;
+    public OpcionesJwt Jwt { get; private init; } = null!;
+    public TimeSpan DemoraDeProcesamiento { get; private init; }
 
     public static ConfiguracionServidorDePagos Cargar()
     {
         return new ConfiguracionServidorDePagos
         {
-            Puerto = ConfiguracionDeLaAplicacion.LeerPuerto("PAGOS_PUERTO", PuertoPorDefecto),
-            CadenaDeConexion = LeerCadenaDeConexion()
+            CadenaDeConexion = LeerCadenaDeConexion(),
+            UrlPrincipalGrpc = LeerUrl("PRINCIPAL_GRPC_URL", UrlPrincipalPorDefecto),
+            Jwt = new OpcionesJwt(
+                LeerClaveJwt(),
+                ConfiguracionDeLaAplicacion.Leer("JWT_EMISOR", "edison"),
+                ConfiguracionDeLaAplicacion.Leer("JWT_AUDIENCIA", "edison-web")),
+            DemoraDeProcesamiento = LeerDemora()
         };
     }
 
@@ -28,7 +39,7 @@ internal sealed class ConfiguracionServidorDePagos
     private static string LeerCadenaDeConexion()
     {
         string cadena = ConfiguracionDeLaAplicacion.Leer(
-            "PAGOS_MYSQL_CADENA_CONEXION", CadenaDeConexionPorDefecto);
+            "MYSQL_CADENA_CONEXION", CadenaDeConexionPorDefecto);
         try
         {
             _ = new MySqlConnectionStringBuilder(cadena);
@@ -37,8 +48,48 @@ internal sealed class ConfiguracionServidorDePagos
         catch (ArgumentException excepcion)
         {
             throw new ConfiguracionInvalidaException(
-                "La variable 'PAGOS_MYSQL_CADENA_CONEXION' no es una cadena de conexión válida: " +
+                "La variable 'MYSQL_CADENA_CONEXION' no es una cadena de conexión válida: " +
                 excepcion.Message);
         }
     }
+
+    private static Uri LeerUrl(string clave, string defecto)
+    {
+        string valor = ConfiguracionDeLaAplicacion.Leer(clave, defecto);
+        if (Uri.TryCreate(valor, UriKind.Absolute, out Uri? url)
+            && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps))
+        {
+            return url;
+        }
+
+        throw new ConfiguracionInvalidaException($"La variable '{clave}' debe ser una URL http o https");
+    }
+
+    // HS256 necesita una clave de al menos 256 bits. Es la misma que usa el servidor web para firmar.
+    private static string LeerClaveJwt()
+    {
+        string clave = ConfiguracionDeLaAplicacion.Leer("JWT_CLAVE");
+        if (Encoding.UTF8.GetByteCount(clave) < BytesMinimosDeLaClaveJwt)
+        {
+            throw new ConfiguracionInvalidaException(
+                $"La variable 'JWT_CLAVE' debe tener al menos {BytesMinimosDeLaClaveJwt} caracteres");
+        }
+
+        return clave;
+    }
+
+    private static TimeSpan LeerDemora()
+    {
+        int segundos = ConfiguracionDeLaAplicacion.LeerEntero("PAGOS_DEMORA_SEGUNDOS", 5);
+        if (segundos is < 0 or > DemoraMaximaEnSegundos)
+        {
+            throw new ConfiguracionInvalidaException(
+                $"La variable 'PAGOS_DEMORA_SEGUNDOS' debe estar entre 0 y {DemoraMaximaEnSegundos}");
+        }
+
+        return TimeSpan.FromSeconds(segundos);
+    }
 }
+
+// Parámetros del JWT que emite el servidor web de ventas y valida este servicio (§8.2).
+internal sealed record OpcionesJwt(string Clave, string Emisor, string Audiencia);
