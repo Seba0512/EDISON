@@ -2,14 +2,17 @@ using System.Runtime.InteropServices;
 
 namespace ServidorDeComprobantes.Tests;
 
-// Pruebas del comprobante de venta y de su generación sobre un directorio temporal real.
+// Pruebas del comprobante de venta, de su generación sobre un directorio temporal real y del
+// webhook opcional (SC3) contra un endpoint HTTP local.
 internal static class Ejecucion
 {
     public static async Task<int> Main()
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         Console.WriteLine($"Pruebas del servidor de comprobantes | {RuntimeInformation.OSDescription} | .NET {Environment.Version}");
-        IEnumerable<Prueba> casos = ComprobanteDeVentaTests.Casos().Concat(GeneracionDeComprobantesTests.Casos());
+        IEnumerable<Prueba> casos = ComprobanteDeVentaTests.Casos()
+            .Concat(GeneracionDeComprobantesTests.Casos())
+            .Concat(NotificadorWebhookTests.Casos());
 
         int aprobadas = 0;
         int fallidas = 0;

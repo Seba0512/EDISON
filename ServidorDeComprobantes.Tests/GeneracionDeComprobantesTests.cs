@@ -19,7 +19,8 @@ internal static class GeneracionDeComprobantesTests
     }
 
     private static GeneracionDeComprobantes Instancia(string directorio, string nombre, TimeSpan? demora = null)
-        => new(new ComprobantesDeVentaEnDisco(directorio), new OpcionesDeGeneracion(demora ?? TimeSpan.Zero, nombre));
+        => new(new ComprobantesDeVentaEnDisco(directorio), new OpcionesDeGeneracion(demora ?? TimeSpan.Zero, nombre),
+            new SinNotificacion());
 
     private static async Task Genera(string directorio)
     {
