@@ -13,10 +13,12 @@ namespace ServidorDePagos.Api;
 public sealed class PagosController : ControllerBase
 {
     private readonly ServicioDePagos _pagos;
+    private readonly ServicioDeNotificaciones _notificaciones;
 
-    public PagosController(ServicioDePagos pagos)
+    public PagosController(ServicioDePagos pagos, ServicioDeNotificaciones notificaciones)
     {
         _pagos = pagos;
+        _notificaciones = notificaciones;
     }
 
     // 202 y no 201: el pago queda registrado pero su resultado se conoce después (SGP2). Location
@@ -38,5 +40,15 @@ public sealed class PagosController : ControllerBase
     public async Task<IReadOnlyList<PagoHttp>> ListarAsync(CancellationToken token)
     {
         return PagoHttp.De(await _pagos.ListarDeUsuarioAsync(User.Usuario(), token));
+    }
+
+    // Subrecurso "notificaciones" del pago: crear una es pedir que se reenvíe el aviso al servidor
+    // principal (SGP4 con PAGOS_NOTIFICAR=false, demo de SP3). 202: se manda en segundo plano.
+    [HttpPost("{id:guid}/notificaciones")]
+    public async Task<IActionResult> ReenviarNotificacionAsync(Guid id, CancellationToken token)
+    {
+        Pago pago = await _pagos.ConsultarAsync(id, User.Usuario(), token);
+        await _notificaciones.ReenviarAsync(pago, token);
+        return Accepted($"/api/pagos/{pago.Id}", PagoHttp.De(pago));
     }
 }

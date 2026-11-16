@@ -1,5 +1,6 @@
 using System.Text;
 using Common;
+using Contratos.Webhooks;
 using MySqlConnector;
 
 namespace ServidorDePagos;
@@ -12,6 +13,7 @@ internal sealed class ConfiguracionServidorDePagos
     private const string CadenaDeConexionPorDefecto =
         "Server=127.0.0.1;Port=3306;Database=pagos;User=edison;Password=edison;CharSet=utf8mb4";
     private const string UrlPrincipalPorDefecto = "http://localhost:5001";
+    private const string UrlWebhookPrincipalPorDefecto = "http://localhost:5002/webhooks/pagos";
     private const int BytesMinimosDeLaClaveJwt = 32;
     private const int DemoraMaximaEnSegundos = 300;
 
@@ -19,6 +21,11 @@ internal sealed class ConfiguracionServidorDePagos
     public Uri UrlPrincipalGrpc { get; private init; } = null!;
     public OpcionesJwt Jwt { get; private init; } = null!;
     public TimeSpan DemoraDeProcesamiento { get; private init; }
+    public Uri UrlWebhookPrincipal { get; private init; } = null!;
+    public FirmaDeWebhook FirmaDelWebhook { get; private init; } = null!;
+    // SGP4: PAGOS_NOTIFICAR=false apaga el aviso automático; el manual sigue disponible.
+    public bool NotificacionAutomatica { get; private init; }
+    public PoliticaDeUrlDeWebhook UrlsDeComprobantePermitidas { get; private init; } = null!;
 
     public static ConfiguracionServidorDePagos Cargar()
     {
@@ -30,8 +37,26 @@ internal sealed class ConfiguracionServidorDePagos
                 LeerClaveJwt(),
                 ConfiguracionDeLaAplicacion.Leer("JWT_EMISOR", "edison"),
                 ConfiguracionDeLaAplicacion.Leer("JWT_AUDIENCIA", "edison-web")),
-            DemoraDeProcesamiento = LeerDemora()
+            DemoraDeProcesamiento = LeerDemora(),
+            UrlWebhookPrincipal = LeerUrl("PRINCIPAL_WEBHOOK_URL", UrlWebhookPrincipalPorDefecto),
+            FirmaDelWebhook = LeerFirmaDelWebhook(),
+            NotificacionAutomatica = ConfiguracionDeLaAplicacion.LeerBooleano("PAGOS_NOTIFICAR", true),
+            UrlsDeComprobantePermitidas = PoliticaDeUrlDeWebhook.Cargar()
         };
+    }
+
+    // El mismo secreto que usa SP para verificar (§8.3). Obligatorio aunque PAGOS_NOTIFICAR=false:
+    // el reenvío manual también firma.
+    private static FirmaDeWebhook LeerFirmaDelWebhook()
+    {
+        try
+        {
+            return new FirmaDeWebhook(ConfiguracionDeLaAplicacion.Leer("WEBHOOK_SECRETO"));
+        }
+        catch (ArgumentException excepcion)
+        {
+            throw new ConfiguracionInvalidaException($"La variable 'WEBHOOK_SECRETO' no es válida: {excepcion.Message}");
+        }
     }
 
     // Se valida al arrancar: una cadena mal formada se informa como configuración inválida y no

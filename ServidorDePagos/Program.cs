@@ -15,8 +15,8 @@ using ServidorDePagos.Dominio.Reglas;
 using ServidorDePagos.Dominio.Repositorios;
 using ServidorDePagos.Infraestructura;
 
-// Servidor de gestión de pagos (SGP): API REST con JWT (§8.2), cliente gRPC del servidor principal
-// y procesamiento simulado en segundo plano. Este archivo solo arma las piezas (wiring).
+// Servidor de gestión de pagos (SGP): API REST con JWT (§8.2), cliente gRPC del servidor principal,
+// procesamiento simulado y aviso firmado de los acreditados (§8.3). Este archivo solo arma las piezas.
 Console.OutputEncoding = Encoding.UTF8;
 try
 {
@@ -65,24 +65,50 @@ static void ConfigurarKestrel(ConfigureWebHostBuilder servidorWeb)
     }
 }
 
-// Todo singleton: no hay estado por pedido y el procesador comparte la cola con la API. La espera
-// de la base se registra antes que el procesador, así este no arranca sin base.
+// Todo singleton: no hay estado por pedido y los servicios en segundo plano comparten las colas con
+// la API. La espera de la base se registra primero, así nada en segundo plano arranca sin base.
 static void RegistrarAplicacion(IServiceCollection servicios, ConfiguracionServidorDePagos configuracion)
 {
     servicios.AddSingleton(new FabricaDeConexionesMysql(configuracion.CadenaDeConexion));
+    servicios.AddHostedService<EsperaDeLaBaseDeDatos>();
+    RegistrarPagos(servicios, configuracion);
+    RegistrarNotificaciones(servicios, configuracion);
+    servicios.AddControllers(opciones => opciones.Filters.Add<FiltroDeExcepciones>())
+        .AddJsonOptions(opciones => opciones.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+}
+
+// SGP1 a SGP3: registro contra SP por gRPC y procesamiento simulado.
+static void RegistrarPagos(IServiceCollection servicios, ConfiguracionServidorDePagos configuracion)
+{
     servicios.AddSingleton<IRepositorioDePagos, MysqlRepositorioDePagos>();
     servicios.AddSingleton(_ => GrpcChannel.ForAddress(configuracion.UrlPrincipalGrpc));
     servicios.AddSingleton(proveedor => new Reservas.ReservasClient(proveedor.GetRequiredService<GrpcChannel>()));
     servicios.AddSingleton<IReservasRemotas, ReservasRemotas>();
     servicios.AddSingleton<IReglaDeAprobacion, AprobacionPorTarjeta>();
+    servicios.AddSingleton(configuracion.UrlsDeComprobantePermitidas);
     servicios.AddSingleton<ColaDePagos>();
     servicios.AddSingleton<ServicioDePagos>();
-    servicios.AddHostedService<EsperaDeLaBaseDeDatos>();
     servicios.AddHostedService(proveedor => new ProcesadorDePagos(
         proveedor.GetRequiredService<ColaDePagos>(), proveedor.GetRequiredService<ServicioDePagos>(),
         configuracion.DemoraDeProcesamiento, proveedor.GetRequiredService<ILogger<ProcesadorDePagos>>()));
-    servicios.AddControllers(opciones => opciones.Filters.Add<FiltroDeExcepciones>())
-        .AddJsonOptions(opciones => opciones.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+}
+
+// SGP4: webhook firmado a SP con reintentos. Timeout corto y sin seguir redirecciones: una
+// redirección podría llevar el POST firmado a otro lado.
+static void RegistrarNotificaciones(IServiceCollection servicios, ConfiguracionServidorDePagos configuracion)
+{
+    servicios.AddHttpClient(WebhookDelPrincipal.NombreDelCliente, cliente => cliente.Timeout = TimeSpan.FromSeconds(5))
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+    servicios.AddSingleton<IWebhookDelPrincipal>(proveedor => new WebhookDelPrincipal(
+        proveedor.GetRequiredService<IHttpClientFactory>(), configuracion.FirmaDelWebhook,
+        configuracion.UrlWebhookPrincipal));
+    servicios.AddSingleton<IRepositorioDeNotificaciones, MysqlRepositorioDeNotificaciones>();
+    servicios.AddSingleton(PoliticaDeReintentos.PorDefecto);
+    servicios.AddSingleton<ColaDeNotificaciones>();
+    servicios.AddSingleton<ServicioDeNotificaciones>();
+    servicios.AddHostedService(proveedor => new NotificadorDePagos(
+        proveedor.GetRequiredService<ServicioDeNotificaciones>(), proveedor.GetRequiredService<ColaDeNotificaciones>(),
+        configuracion.NotificacionAutomatica, proveedor.GetRequiredService<ILogger<NotificadorDePagos>>()));
 }
 
 // Valida el JWT que emite el servidor web (§13.7). MapInboundClaims = false para que "sub" no se

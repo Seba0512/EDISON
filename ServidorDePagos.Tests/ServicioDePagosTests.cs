@@ -1,3 +1,4 @@
+using Contratos.Webhooks;
 using Microsoft.Extensions.Logging.Abstractions;
 using ServidorDePagos.Aplicacion;
 using ServidorDePagos.Dominio.Entidades;
@@ -178,8 +179,8 @@ internal static class ServicioDePagosTests
 
         public Escenario()
         {
-            Servicio = new ServicioDePagos(Repositorio, Reservas, new AprobacionPorTarjeta(), Cola,
-                NullLogger<ServicioDePagos>.Instance);
+            Servicio = new ServicioDePagos(Repositorio, Reservas, new AprobacionPorTarjeta(),
+                new PoliticaDeUrlDeWebhook(Array.Empty<string>()), Cola, NullLogger<ServicioDePagos>.Instance);
         }
 
         public Task<Pago> RegistrarAsync(Guid reserva, string tarjeta, string? url = null)
