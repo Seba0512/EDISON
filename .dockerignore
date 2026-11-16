@@ -1,4 +1,6 @@
-# Solo los tres proyectos forman parte del contexto. La raíz sigue siendo el contexto de build.
+# Lista blanca: solo los proyectos de la solución forman parte del contexto. La raíz sigue siendo
+# el contexto de build. Cada proyecto nuevo se agrega acá; si no, su Dockerfile falla con
+# "file not found" al copiarlo.
 **
 !Common/
 !Common/**
@@ -6,6 +8,18 @@
 !Servidor/**
 !Cliente/
 !Cliente/**
+!Contratos/
+!Contratos/**
+!ServidorDePagos/
+!ServidorDePagos/**
+!ServidorWebDeVentas/
+!ServidorWebDeVentas/**
+!ServidorDeEstadisticas/
+!ServidorDeEstadisticas/**
+!ServidorDeComprobantes/
+!ServidorDeComprobantes/**
+!ClienteAdministrativo/
+!ClienteAdministrativo/**
 
 # Exclusiones también dentro de los proyectos permitidos.
 **/.git
@@ -19,6 +33,7 @@
 **/datos
 **/imagenes
 **/comprobantes
+**/comprobantes-venta
 **/descargas
 **/.env
 **/.env.*
