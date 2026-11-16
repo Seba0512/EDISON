@@ -5,18 +5,20 @@ using ServidorDeEstadisticas.Dominio;
 
 namespace ServidorDeEstadisticas.Infraestructura;
 
-// Consume estadisticas.eventos y proyecta cada evento. Una sola instancia de SEC: el orden de
-// llegada se respeta porque los mensajes se procesan de a uno.
+// Consume estadisticas.eventos, proyecta cada evento y, ya confirmado en la base, avisa a quienes
+// siguen ese modelo en vivo. Una sola instancia de SEC: los mensajes se procesan de a uno.
 internal sealed class ConsumidorDeEventos : ConsumidorDeCola
 {
     private const ushort Prefetch = 10;
 
     private readonly ProyeccionDeEventos _proyeccion;
+    private readonly CentralDeSuscripciones _suscripciones;
 
     public ConsumidorDeEventos(OpcionesRabbit opciones, ProyeccionDeEventos proyeccion,
-        ILogger<ConsumidorDeEventos> log) : base(opciones, log)
+        CentralDeSuscripciones suscripciones, ILogger<ConsumidorDeEventos> log) : base(opciones, log)
     {
         _proyeccion = proyeccion;
+        _suscripciones = suscripciones;
     }
 
     protected override string Cola => Topologia.ColaEstadisticas;
@@ -43,6 +45,7 @@ internal sealed class ConsumidorDeEventos : ConsumidorDeCola
                 "{Ruta} {Id} → {Modelo}: confirmadas {Confirmadas}, canceladas {Canceladas}, " +
                 "ventas {Ventas}, facturado {Facturado}", evento.Ruta, evento.Id, cifras.Modelo,
                 cifras.ReservasConfirmadas, cifras.ReservasCanceladas, cifras.Ventas, cifras.Facturado);
+            _suscripciones.Publicar(cifras);
         }
     }
 
