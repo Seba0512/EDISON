@@ -34,6 +34,7 @@ Cliente/descargas/
 imagenes/
 descargas/
 comprobantes/
+comprobantes-venta/
 
 # Docker: datos y configuración privada de cada entorno
 /datos/

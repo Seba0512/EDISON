@@ -12,6 +12,7 @@ services:
       - mysql-datos:/var/lib/mysql
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - ./db/02-pagos.sql:/docker-entrypoint-initdb.d/02-pagos.sql:ro
+      - ./db/03-estadisticas.sql:/docker-entrypoint-initdb.d/03-estadisticas.sql:ro
     healthcheck:
       # TCP + credenciales de la aplicación + esquema vigente, incluso si las tablas están vacías.
       test:
