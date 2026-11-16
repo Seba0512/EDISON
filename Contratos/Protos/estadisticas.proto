@@ -1,0 +1,38 @@
+syntax = "proto3";
+option csharp_namespace = "Contratos.Estadisticas";
+package edison.estadisticas;
+
+import "google/protobuf/timestamp.proto";
+
+service Estadisticas {
+  rpc ObtenerDeModelo (ModeloConsultado) returns (EstadisticaDeModelo);
+  // CA1: primero la cifra actual, después una por cada cambio, hasta que el cliente corta.
+  rpc SeguirModelo (ModeloConsultado) returns (stream EstadisticaDeModelo);
+  rpc ListarModelos (Vacio) returns (ListaDeNombres);   // para que el CA elija
+  rpc ObtenerGenerales (FiltroGeneral) returns (EstadisticasGenerales);
+}
+
+message Vacio {}
+message ListaDeNombres { repeated string modelos = 1; }
+
+message ModeloConsultado { string modelo = 1; }
+message EstadisticaDeModelo {
+  string modelo = 1;
+  int32 reservas_confirmadas = 2;
+  int32 ventas_acreditadas = 3;
+  int64 total_facturado = 4;
+  google.protobuf.Timestamp actualizada = 5;
+}
+
+message FiltroGeneral {            // CA2: todos opcionales
+  optional google.protobuf.Timestamp desde = 1;
+  optional google.protobuf.Timestamp hasta = 2;
+  optional string texto_modelo = 3;
+  optional int32 top = 4;          // largo del ranking; 5 por defecto
+}
+message PosicionDeRanking { int32 puesto = 1; string modelo = 2; int32 ventas = 3; int64 facturado = 4; }
+message EstadisticasGenerales {
+  int32 total_ventas = 1;
+  int64 facturacion = 2;
+  repeated PosicionDeRanking ranking = 3;
+}
