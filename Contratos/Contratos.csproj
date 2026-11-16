@@ -8,6 +8,8 @@
 
     <ItemGroup>
       <PackageReference Include="RabbitMQ.Client" Version="7.1.2" />
+      <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.1" />
+      <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.2" />
     </ItemGroup>
 
     <!-- Los .proto no se compilan acá: cada servicio los incluye por link con GrpcServices="Server"
