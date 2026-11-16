@@ -27,6 +27,11 @@ internal static class RepositorioDePagosMysqlTests
             () => Limpiando(conexiones, () => ResolucionUnica(repositorio)));
         yield return new("M05 listados por reserva, usuario y pendientes",
             () => Limpiando(conexiones, () => Listados(repositorio)));
+        MysqlRepositorioDeNotificaciones notificaciones = new(conexiones);
+        yield return new("M06 acreditar crea el aviso en la misma transacción; rechazar no",
+            () => Limpiando(conexiones, () => AvisoAlAcreditar(repositorio, notificaciones)));
+        yield return new("M07 reprogramar, descartar, enviar y reenviar un aviso",
+            () => Limpiando(conexiones, () => CicloDelAviso(repositorio, notificaciones)));
     }
 
     private static async Task GuardarYBuscar(MysqlRepositorioDePagos repositorio)
@@ -100,6 +105,53 @@ internal static class RepositorioDePagosMysqlTests
             "Solo se listan los pendientes");
     }
 
+    private static async Task AvisoAlAcreditar(MysqlRepositorioDePagos repositorio,
+        MysqlRepositorioDeNotificaciones notificaciones)
+    {
+        Pago acreditado = await ResolverAsync(repositorio, "4111111111111111");
+        Pago rechazado = await ResolverAsync(repositorio, "4111111111110000");
+
+        IReadOnlyList<NotificacionPendiente> vencidas = await notificaciones.ListarVencidasAsync(DateTime.UtcNow.AddSeconds(1));
+        Exigir(vencidas.Contains(new NotificacionPendiente(acreditado.Id, 0)), "El acreditado deja su aviso vencido");
+        Exigir(vencidas.All(aviso => aviso.IdPago != rechazado.Id)
+            && await notificaciones.BuscarPendienteAsync(rechazado.Id) is null, "El rechazado no tiene aviso");
+        Exigir((await repositorio.BuscarAsync(acreditado.Id))!.Notificado is null, "Todavía no está notificado");
+    }
+
+    private static async Task CicloDelAviso(MysqlRepositorioDePagos repositorio,
+        MysqlRepositorioDeNotificaciones notificaciones)
+    {
+        Pago pago = await ResolverAsync(repositorio, "4111111111111111");
+        DateTime ahora = DateTime.UtcNow;
+        await notificaciones.ReprogramarAsync(new NotificacionPendiente(pago.Id, 1), ahora.AddSeconds(30), new string('x', 400));
+        Exigir(!(await notificaciones.ListarVencidasAsync(ahora.AddSeconds(1))).Any(aviso => aviso.IdPago == pago.Id)
+            && (await notificaciones.ListarVencidasAsync(ahora.AddSeconds(31))).Contains(new NotificacionPendiente(pago.Id, 1)),
+            "Reprogramado vence más tarde con su intento (y el error largo se recorta)");
+
+        await notificaciones.DescartarAsync(pago.Id, "HTTP 401");
+        Exigir(!(await notificaciones.ListarVencidasAsync(ahora.AddDays(1))).Any(aviso => aviso.IdPago == pago.Id)
+            && await notificaciones.BuscarPendienteAsync(pago.Id) == new NotificacionPendiente(pago.Id, 2),
+            "Descartado no vence nunca pero sigue pendiente para el reenvío manual");
+
+        await notificaciones.MarcarEnviadaAsync(pago.Id, ahora);
+        Pago notificado = (await repositorio.BuscarAsync(pago.Id))!;
+        Exigir(notificado.Notificado is DateTime fecha && MismoMilisegundo(fecha, ahora)
+            && await notificaciones.BuscarPendienteAsync(pago.Id) is null, "Enviado: el pago muestra cuándo");
+
+        await notificaciones.ProgramarAhoraAsync(pago.Id, ahora);
+        Exigir(await notificaciones.BuscarPendienteAsync(pago.Id) == new NotificacionPendiente(pago.Id, 0)
+            && (await repositorio.BuscarAsync(pago.Id))!.Notificado is null, "El reenvío lo deja pendiente desde cero");
+    }
+
+    private static async Task<Pago> ResolverAsync(MysqlRepositorioDePagos repositorio, string tarjeta)
+    {
+        Pago pago = Nuevo(Guid.NewGuid(), tarjeta);
+        await repositorio.AgregarAsync(pago);
+        pago.Resolver(new AprobacionPorTarjeta());
+        await repositorio.GuardarResolucionAsync(pago);
+        return pago;
+    }
+
     private static Pago Nuevo(Guid reserva, string tarjeta = "4111111111111111", string? usuario = null)
     {
         return Pago.Registrar(Guid.NewGuid(),
@@ -128,6 +180,8 @@ internal static class RepositorioDePagosMysqlTests
         {
             await using MySqlConnection conexion = await conexiones.AbrirAsync();
             await using MySqlCommand borrar = new(
+                "DELETE n FROM notificaciones_pendientes n JOIN pagos p ON p.id = n.id_pago " +
+                $"WHERE p.usuario LIKE '{PrefijoDePrueba}%'; " +
                 $"DELETE FROM pagos WHERE usuario LIKE '{PrefijoDePrueba}%'", conexion);
             await borrar.ExecuteNonQueryAsync();
         }
