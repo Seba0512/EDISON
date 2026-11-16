@@ -6,13 +6,16 @@ using ServidorDePagos.Dominio.Repositorios;
 
 namespace ServidorDePagos.Tests;
 
-// Repositorio en memoria con las mismas reglas que el de MySQL: una reserva con un solo pago
-// vigente y la resolución guardada una sola vez.
-internal sealed class RepositorioEnMemoria : IRepositorioDePagos
+// Base en memoria con las mismas reglas que la de MySQL: una reserva con un solo pago vigente, la
+// resolución guardada una sola vez y el aviso al principal creado junto con la acreditación.
+internal sealed class RepositorioEnMemoria : IRepositorioDePagos, IRepositorioDeNotificaciones
 {
     private readonly ConcurrentDictionary<Guid, LecturaDePago> _pagos = new();
+    private readonly ConcurrentDictionary<Guid, Aviso> _avisos = new();
 
     public bool FallarAlAgregar { get; set; }
+
+    public int Cantidad => _pagos.Count;
 
     public Task AgregarAsync(Pago pago, CancellationToken token = default)
     {
@@ -33,7 +36,7 @@ internal sealed class RepositorioEnMemoria : IRepositorioDePagos
     public Task<Pago?> BuscarAsync(Guid idPago, CancellationToken token = default)
     {
         return Task.FromResult(_pagos.TryGetValue(idPago, out LecturaDePago? lectura)
-            ? Pago.Restaurar(lectura)
+            ? Restaurar(lectura)
             : null);
     }
 
@@ -64,6 +67,56 @@ internal sealed class RepositorioEnMemoria : IRepositorioDePagos
         }
 
         _pagos[pago.Id] = pago.TomarLectura();
+        if (pago.EstaAcreditado)
+        {
+            _avisos[pago.Id] = new Aviso(0, pago.Procesado, null, null);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<NotificacionPendiente>> ListarVencidasAsync(DateTime ahora, CancellationToken token = default)
+    {
+        IReadOnlyList<NotificacionPendiente> vencidas = _avisos
+            .Where(par => par.Value.Enviado is null && par.Value.ProximoEnvio <= ahora)
+            .OrderBy(par => par.Value.ProximoEnvio)
+            .Select(par => new NotificacionPendiente(par.Key, par.Value.Intentos)).ToList();
+        return Task.FromResult(vencidas);
+    }
+
+    public Task<NotificacionPendiente?> BuscarPendienteAsync(Guid idPago, CancellationToken token = default)
+    {
+        return Task.FromResult(_avisos.TryGetValue(idPago, out Aviso? aviso) && aviso.Enviado is null
+            ? new NotificacionPendiente(idPago, aviso.Intentos)
+            : null);
+    }
+
+    public Task MarcarEnviadaAsync(Guid idPago, DateTime enviado, CancellationToken token = default)
+    {
+        _avisos[idPago] = _avisos[idPago] with { Enviado = enviado, ProximoEnvio = null, Error = null };
+        return Task.CompletedTask;
+    }
+
+    public Task ReprogramarAsync(NotificacionPendiente notificacion, DateTime proximoEnvio, string error,
+        CancellationToken token = default)
+    {
+        _avisos[notificacion.IdPago] = _avisos[notificacion.IdPago] with
+        {
+            Intentos = notificacion.Intentos, ProximoEnvio = proximoEnvio, Error = error
+        };
+        return Task.CompletedTask;
+    }
+
+    public Task DescartarAsync(Guid idPago, string error, CancellationToken token = default)
+    {
+        Aviso aviso = _avisos.GetValueOrDefault(idPago) ?? new Aviso(0, null, null, null);
+        _avisos[idPago] = aviso with { Intentos = aviso.Intentos + 1, ProximoEnvio = null, Error = error };
+        return Task.CompletedTask;
+    }
+
+    public Task ProgramarAhoraAsync(Guid idPago, DateTime ahora, CancellationToken token = default)
+    {
+        _avisos[idPago] = new Aviso(0, ahora, null, null);
         return Task.CompletedTask;
     }
 
@@ -77,13 +130,23 @@ internal sealed class RepositorioEnMemoria : IRepositorioDePagos
         return _pagos[idPago].Estado;
     }
 
-    public int Cantidad => _pagos.Count;
-
-    private static Task<IReadOnlyList<Pago>> Listar(IEnumerable<LecturaDePago> lecturas)
+    public Aviso? AvisoDe(Guid idPago)
     {
-        IReadOnlyList<Pago> pagos = lecturas.Select(Pago.Restaurar).ToList();
+        return _avisos.GetValueOrDefault(idPago);
+    }
+
+    private Pago Restaurar(LecturaDePago lectura)
+    {
+        return Pago.Restaurar(lectura with { Notificado = AvisoDe(lectura.Id)?.Enviado });
+    }
+
+    private Task<IReadOnlyList<Pago>> Listar(IEnumerable<LecturaDePago> lecturas)
+    {
+        IReadOnlyList<Pago> pagos = lecturas.Select(Restaurar).ToList();
         return Task.FromResult(pagos);
     }
+
+    internal sealed record Aviso(int Intentos, DateTime? ProximoEnvio, DateTime? Enviado, string? Error);
 }
 
 // Servidor principal simulado: por defecto aparta cualquier reserva por 52000. Cada prueba puede
@@ -119,5 +182,29 @@ internal sealed class ReservasRemotasFalsas : IReservasRemotas
 
         Liberados.Enqueue(pago.Id);
         return Task.CompletedTask;
+    }
+}
+
+// Webhook de SP simulado: anota cada aviso y responde lo que se le haya encolado (por defecto, 200).
+internal sealed class WebhookFalso : IWebhookDelPrincipal
+{
+    private readonly ConcurrentQueue<ResultadoDeEntrega> _respuestas = new();
+
+    public ConcurrentQueue<AvisoDePagoAcreditado> Recibidos { get; } = new();
+
+    public void Responder(params ResultadoDeEntrega[] respuestas)
+    {
+        foreach (ResultadoDeEntrega respuesta in respuestas)
+        {
+            _respuestas.Enqueue(respuesta);
+        }
+    }
+
+    public Task<ResultadoDeEntrega> EnviarAsync(AvisoDePagoAcreditado aviso, CancellationToken token)
+    {
+        Recibidos.Enqueue(aviso);
+        return Task.FromResult(_respuestas.TryDequeue(out ResultadoDeEntrega? respuesta)
+            ? respuesta
+            : ResultadoDeEntrega.Exito());
     }
 }

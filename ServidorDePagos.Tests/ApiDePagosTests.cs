@@ -35,6 +35,10 @@ internal static class ApiDePagosTests
         yield return new("A04 errores de dominio y de SP como ProblemDetails 400/403/404/409/503", Errores);
         yield return new("A05 un pago ajeno da 403 y la lista solo trae los propios", PagosAjenos);
         yield return new("A06 un error interno responde 500 sin detalles", ErrorInterno);
+        yield return new("A07 un acreditado se avisa solo a SP y el GET muestra notificado", AvisoAutomatico);
+        yield return new("A08 PAGOS_NOTIFICAR=false: sin aviso hasta POST /notificaciones", AvisoManual);
+        yield return new("A09 reenviar un pago no acreditado da 409 y uno ajeno 403", ReenvioInvalido);
+        yield return new("A10 urlWebhook fuera de la lista blanca da 400", UrlWebhookInvalida);
     }
 
     private static async Task TokenInvalido()
@@ -147,10 +151,70 @@ internal static class ApiDePagosTests
         Exigir(!problema.GetRawText().Contains("secreto"), "No filtra el detalle interno");
     }
 
-    private static Task<HttpResponseMessage> Pagar(HttpClient cliente, Guid reserva, string tarjeta)
+    private static async Task AvisoAutomatico()
+    {
+        await using FabricaDeApi api = new();
+        HttpClient cliente = api.CreateClient();
+        string id = (await Leer(await Pagar(cliente, Guid.NewGuid(), "4111111111111111"))).GetProperty("id").GetString()!;
+
+        await EsperarAsync(async () => (await Leer(await Pedir(cliente, HttpMethod.Get, $"/api/pagos/{id}")))
+            .GetProperty("notificado").ValueKind == JsonValueKind.String);
+        Exigir(api.Webhook.Recibidos.Single().IdPago == Guid.Parse(id), "SP recibe un solo aviso de ese pago");
+    }
+
+    private static async Task AvisoManual()
+    {
+        await using FabricaDeApi api = new(notificar: false);
+        HttpClient cliente = api.CreateClient();
+        string id = (await Leer(await Pagar(cliente, Guid.NewGuid(), "4111111111111111"))).GetProperty("id").GetString()!;
+        JsonElement acreditado = await EsperarEstadoAsync(cliente, id, "Acreditado");
+        await Task.Delay(TimeSpan.FromMilliseconds(1500));
+        Exigir(api.Webhook.Recibidos.IsEmpty && acreditado.GetProperty("notificado").ValueKind == JsonValueKind.Null,
+            "Se acredita pero no se avisa");
+
+        for (int vez = 1; vez <= 2; vez++)
+        {
+            HttpResponseMessage respuesta = await Pedir(cliente, HttpMethod.Post, $"/api/pagos/{id}/notificaciones");
+            Exigir(respuesta.StatusCode == HttpStatusCode.Accepted
+                && respuesta.Headers.Location?.OriginalString == $"/api/pagos/{id}", "Responde 202 con el pago");
+            int esperados = vez;
+            await EsperarAsync(() => api.Webhook.Recibidos.Count == esperados);
+        }
+    }
+
+    private static async Task ReenvioInvalido()
+    {
+        await using FabricaDeApi api = new();
+        HttpClient cliente = api.CreateClient();
+        string rechazado = (await Leer(await Pagar(cliente, Guid.NewGuid(), "4111111111110000"))).GetProperty("id").GetString()!;
+        await EsperarEstadoAsync(cliente, rechazado, "Rechazado");
+        await ExigirProblema(await Pedir(cliente, HttpMethod.Post, $"/api/pagos/{rechazado}/notificaciones"),
+            HttpStatusCode.Conflict);
+        await ExigirProblema(await Pedir(cliente, HttpMethod.Post, $"/api/pagos/{rechazado}/notificaciones",
+            Token("andres")), HttpStatusCode.Forbidden);
+        await ExigirProblema(await Pedir(cliente, HttpMethod.Post, $"/api/pagos/{Guid.NewGuid()}/notificaciones"),
+            HttpStatusCode.NotFound);
+    }
+
+    private static async Task UrlWebhookInvalida()
+    {
+        await using FabricaDeApi api = new(hostsPermitidos: "webhook.site,web");
+        HttpClient cliente = api.CreateClient();
+        foreach (string url in new[] { "ftp://webhook.site/x", "http://mysql:3306", "http://servidor:5002/webhooks/pagos" })
+        {
+            await ExigirProblema(await Pagar(cliente, Guid.NewGuid(), "4111111111111111", url), HttpStatusCode.BadRequest);
+        }
+
+        Exigir(api.Reservas.Reservadas.IsEmpty, "Nada llega a SP");
+        HttpResponseMessage valida = await Pagar(cliente, Guid.NewGuid(), "4111111111111111", "https://webhook.site/abc");
+        Exigir(valida.StatusCode == HttpStatusCode.Accepted, "Un host de la lista se acepta");
+    }
+
+    private static Task<HttpResponseMessage> Pagar(HttpClient cliente, Guid reserva, string tarjeta,
+        string? urlWebhook = null)
     {
         return Pedir(cliente, HttpMethod.Post, "/api/pagos",
-            contenido: JsonContent.Create(new { idReserva = reserva, tarjeta }));
+            contenido: JsonContent.Create(new { idReserva = reserva, tarjeta, urlWebhook }));
     }
 
     private static async Task<HttpResponseMessage> Pedir(HttpClient cliente, HttpMethod metodo, string ruta,
@@ -216,10 +280,16 @@ internal static class ApiDePagosTests
 
         public ReservasRemotasFalsas Reservas { get; } = new();
 
-        public FabricaDeApi()
+        public WebhookFalso Webhook { get; } = new();
+
+        // La configuración se lee de variables de entorno al arrancar Program, como en Docker.
+        public FabricaDeApi(bool notificar = true, string hostsPermitidos = "")
         {
             Environment.SetEnvironmentVariable("JWT_CLAVE", ClaveJwt);
+            Environment.SetEnvironmentVariable("WEBHOOK_SECRETO", "secreto_del_webhook_de_pruebas");
             Environment.SetEnvironmentVariable("PAGOS_DEMORA_SEGUNDOS", "0");
+            Environment.SetEnvironmentVariable("PAGOS_NOTIFICAR", notificar ? "true" : "false");
+            Environment.SetEnvironmentVariable("COMPROBANTES_WEBHOOK_HOSTS_PERMITIDOS", hostsPermitidos);
         }
 
         protected override void ConfigureWebHost(IWebHostBuilder constructor)
@@ -228,6 +298,10 @@ internal static class ApiDePagosTests
             {
                 servicios.RemoveAll<IRepositorioDePagos>();
                 servicios.AddSingleton<IRepositorioDePagos>(Repositorio);
+                servicios.RemoveAll<IRepositorioDeNotificaciones>();
+                servicios.AddSingleton<IRepositorioDeNotificaciones>(Repositorio);
+                servicios.RemoveAll<IWebhookDelPrincipal>();
+                servicios.AddSingleton<IWebhookDelPrincipal>(Webhook);
                 servicios.RemoveAll<IReservasRemotas>();
                 servicios.AddSingleton<IReservasRemotas>(Reservas);
                 ServiceDescriptor espera = servicios.Single(descriptor =>
