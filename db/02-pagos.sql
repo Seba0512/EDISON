@@ -37,3 +37,18 @@ CREATE TABLE IF NOT EXISTS pagos (
     CONSTRAINT ck_pagos_estado CHECK (estado IN ('Pendiente', 'Acreditado', 'Rechazado')),
     CONSTRAINT ck_pagos_importe CHECK (importe > 0)
 ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- Aviso al servidor principal de un pago acreditado (SGP4). Se inserta en la misma transacción que
+-- acredita el pago: si SP está caído, el aviso espera acá y se reintenta en lugar de perderse.
+-- enviado: cuándo SP lo aceptó (2xx). proximo_envio NULL: no se reintenta solo (SP lo rechazó con
+-- 401 o 409); se puede volver a disparar a mano con POST /api/pagos/{id}/notificaciones.
+CREATE TABLE IF NOT EXISTS notificaciones_pendientes (
+    id_pago       CHAR(36) NOT NULL,
+    intentos      INT NOT NULL DEFAULT 0,
+    proximo_envio DATETIME(3) NULL,
+    enviado       DATETIME(3) NULL,
+    ultimo_error  VARCHAR(300) NULL,
+    PRIMARY KEY (id_pago),
+    KEY ix_notificaciones_vencidas (enviado, proximo_envio),
+    CONSTRAINT fk_notificaciones_pago FOREIGN KEY (id_pago) REFERENCES pagos (id)
+) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

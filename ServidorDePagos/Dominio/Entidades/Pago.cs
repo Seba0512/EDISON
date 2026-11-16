@@ -33,9 +33,15 @@ public sealed class Pago
 
     public DateTime? Procesado { get; private set; }
 
+    // Cuándo el servidor principal aceptó el aviso de acreditación (SGP4). Lo registra el
+    // notificador; el pago solo lo muestra.
+    public DateTime? Notificado { get; private set; }
+
     public bool EstaPendiente => Estado == EstadoDePago.Pendiente;
 
     public bool EstaRechazado => Estado == EstadoDePago.Rechazado;
+
+    public bool EstaAcreditado => Estado == EstadoDePago.Acreditado;
 
     private Pago(Guid id, ReservaAPagar reserva, DatosDelPago datos, DateTime creado)
     {
@@ -81,9 +87,8 @@ public sealed class Pago
             Estado = lectura.Estado,
             MotivoDeRechazo = lectura.MotivoDeRechazo
         };
-        pago.Procesado = lectura.Procesado is DateTime fecha
-            ? DateTime.SpecifyKind(fecha, DateTimeKind.Utc)
-            : null;
+        pago.Procesado = EnUtc(lectura.Procesado);
+        pago.Notificado = EnUtc(lectura.Notificado);
         return pago;
     }
 
@@ -112,10 +117,24 @@ public sealed class Pago
         Procesado = DateTime.UtcNow;
     }
 
+    // SGP4: solo un pago acreditado se avisa al servidor principal (también a mano).
+    public void ExigirQueSePuedaNotificar()
+    {
+        if (!EstaAcreditado)
+        {
+            throw new DominioException($"Solo se notifican pagos acreditados y este está {Estado}");
+        }
+    }
+
     public LecturaDePago TomarLectura()
     {
         return new LecturaDePago(Id, IdReserva, Usuario, Modelo, Importe, Tarjeta.UltimosDigitos,
-            Estado, MotivoDeRechazo, UrlWebhook, Creado, Procesado);
+            Estado, MotivoDeRechazo, UrlWebhook, Creado, Procesado, Notificado);
+    }
+
+    private static DateTime? EnUtc(DateTime? fecha)
+    {
+        return fecha is DateTime valor ? DateTime.SpecifyKind(valor, DateTimeKind.Utc) : null;
     }
 
     private static void ExigirIdentificador(Guid id, string mensaje)
