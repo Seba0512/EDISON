@@ -28,6 +28,9 @@ internal sealed class ComprobanteDeVenta
 
     public Guid IdVenta => _venta.IdVenta;
 
+    // SC3: la URL de webhook que el comprador indicó al pagar, o null si no indicó ninguna.
+    public string? UrlWebhook => string.IsNullOrWhiteSpace(_venta.UrlWebhook) ? null : _venta.UrlWebhook.Trim();
+
     // La fecha del nombre va en UTC para que todas las instancias calculen el mismo nombre,
     // aunque alguna corra con otra zona horaria.
     public string NombreDeArchivo => $"{_fechaUtc:yyyyMMdd}-{_venta.IdVenta:D}.txt";
@@ -60,6 +63,19 @@ internal sealed class ComprobanteDeVenta
         return texto.ToString();
     }
 
+    // SC3: lo que se envía al webhook. El identificador de la venta permite al receptor reconocer
+    // un aviso repetido; el resumen va en "content", el campo que muestran Discord y similares.
+    public AvisoDeComprobante ArmarAviso()
+    {
+        string importe = _venta.Importe.ToString(FormatoDeImporte, CultureInfo.InvariantCulture);
+        string fecha = _fechaUtc.ToLocalTime().ToString(FormatoDeFecha, CultureInfo.InvariantCulture);
+        return new AvisoDeComprobante(
+            $"Comprobante de venta {_venta.IdVenta:D} — {Vehiculo()} — {_venta.Usuario.Trim()} — " +
+            $"${importe} — {fecha}",
+            _venta.IdVenta, _venta.IdReserva, _venta.Modelo.Trim(), _venta.Usuario.Trim(),
+            _venta.Importe, _fechaUtc, NombreDeArchivo, _generadoPor);
+    }
+
     private string Vehiculo()
     {
         string modelo = _venta.Modelo.Trim();
@@ -83,6 +99,10 @@ internal sealed class ComprobanteDeVenta
         }
     }
 }
+
+// Cuerpo JSON del webhook de SC3 (§8.4). Es una estructura de datos: se serializa en camelCase.
+internal sealed record AvisoDeComprobante(string Content, Guid IdVenta, Guid IdReserva, string Modelo,
+    string Comprador, decimal Importe, DateTime Fecha, string Archivo, string GeneradoPor);
 
 // Una venta que no respeta el contrato: reintentarla no la arregla, va a la cola de muertos.
 internal sealed class ComprobanteInvalidoException : Exception
