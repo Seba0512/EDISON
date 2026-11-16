@@ -3,12 +3,12 @@ using ServidorDePagos.Dominio.Entidades;
 using ServidorDePagos.Dominio.Excepciones;
 using ServidorDePagos.Dominio.Repositorios;
 
-namespace ServidorDePagos.Persistencia;
+namespace ServidorDePagos.Infraestructura;
 
 internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
 {
     private const string Columnas =
-        "id, id_reserva, comprador, importe, tarjeta_ultimos, estado, motivo_rechazo, fecha_registro, fecha_resolucion";
+        "id, id_reserva, usuario, modelo, importe, tarjeta_ultimos4, estado, motivo_rechazo, url_webhook, creado, procesado";
 
     private readonly FabricaDeConexionesMysql _conexiones;
 
@@ -23,8 +23,8 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync(token);
         await using MySqlCommand comando = new(
-            $"INSERT INTO pagos ({Columnas}) VALUES (@id, @idReserva, @comprador, @importe, " +
-            "@tarjetaUltimos, @estado, @motivoRechazo, @fechaRegistro, @fechaResolucion)",
+            $"INSERT INTO pagos ({Columnas}) VALUES (@id, @idReserva, @usuario, @modelo, @importe, " +
+            "@tarjetaUltimos4, @estado, @motivoRechazo, @urlWebhook, @creado, @procesado)",
             conexion);
         CargarParametros(comando, pago.TomarLectura());
         try
@@ -47,16 +47,16 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
 
     public Task<IReadOnlyList<Pago>> ListarDeReservaAsync(
         Guid idReserva, CancellationToken token = default)
-        => ListarAsync("WHERE id_reserva = @valor ORDER BY fecha_registro", idReserva.ToString(), token);
+        => ListarAsync("WHERE id_reserva = @valor ORDER BY creado", idReserva.ToString(), token);
 
-    public Task<IReadOnlyList<Pago>> ListarDeCompradorAsync(
-        string comprador, CancellationToken token = default)
-        => ListarAsync("WHERE comprador = @valor ORDER BY fecha_registro DESC", comprador.Trim(), token);
+    public Task<IReadOnlyList<Pago>> ListarDeUsuarioAsync(
+        string usuario, CancellationToken token = default)
+        => ListarAsync("WHERE usuario = @valor ORDER BY creado DESC", usuario.Trim(), token);
 
     public async Task<IReadOnlyList<Guid>> ListarPendientesAsync(CancellationToken token = default)
     {
         IReadOnlyList<Pago> pendientes = await ListarAsync(
-            "WHERE estado = @valor ORDER BY fecha_registro", nameof(EstadoDePago.Pendiente), token);
+            "WHERE estado = @valor ORDER BY creado", nameof(EstadoDePago.Pendiente), token);
         return pendientes.Select(pago => pago.Id).ToList();
     }
 
@@ -66,7 +66,7 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
         await using MySqlConnection conexion = await _conexiones.AbrirAsync(token);
         await using MySqlCommand comando = new(
             "UPDATE pagos SET estado = @estado, motivo_rechazo = @motivoRechazo, " +
-            "fecha_resolucion = @fechaResolucion WHERE id = @id AND estado = @pendiente",
+            "procesado = @procesado WHERE id = @id AND estado = @pendiente",
             conexion);
         CargarParametros(comando, pago.TomarLectura());
         comando.Parameters.AddWithValue("@pendiente", nameof(EstadoDePago.Pendiente));
@@ -96,13 +96,15 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
     {
         comando.Parameters.AddWithValue("@id", pago.Id.ToString());
         comando.Parameters.AddWithValue("@idReserva", pago.IdReserva.ToString());
-        comando.Parameters.AddWithValue("@comprador", pago.Comprador);
+        comando.Parameters.AddWithValue("@usuario", pago.Usuario);
+        comando.Parameters.AddWithValue("@modelo", pago.Modelo);
         comando.Parameters.AddWithValue("@importe", pago.Importe);
-        comando.Parameters.AddWithValue("@tarjetaUltimos", pago.UltimosDigitosDeTarjeta);
+        comando.Parameters.AddWithValue("@tarjetaUltimos4", pago.TarjetaUltimos4);
         comando.Parameters.AddWithValue("@estado", pago.Estado.ToString());
         comando.Parameters.AddWithValue("@motivoRechazo", pago.MotivoDeRechazo);
-        comando.Parameters.AddWithValue("@fechaRegistro", pago.FechaDeRegistro);
-        comando.Parameters.AddWithValue("@fechaResolucion", pago.FechaDeResolucion);
+        comando.Parameters.AddWithValue("@urlWebhook", pago.UrlWebhook);
+        comando.Parameters.AddWithValue("@creado", pago.Creado);
+        comando.Parameters.AddWithValue("@procesado", pago.Procesado);
     }
 
     private static Pago Leer(MySqlDataReader lector)
@@ -111,11 +113,13 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
             lector.GetGuid(0),
             lector.GetGuid(1),
             lector.GetString(2),
-            lector.GetDecimal(3),
-            lector.GetString(4),
-            Enum.Parse<EstadoDePago>(lector.GetString(5)),
-            lector.IsDBNull(6) ? null : lector.GetString(6),
-            lector.GetDateTime(7),
-            lector.IsDBNull(8) ? null : lector.GetDateTime(8)));
+            lector.GetString(3),
+            lector.GetDecimal(4),
+            lector.GetString(5),
+            Enum.Parse<EstadoDePago>(lector.GetString(6)),
+            lector.IsDBNull(7) ? null : lector.GetString(7),
+            lector.IsDBNull(8) ? null : lector.GetString(8),
+            lector.GetDateTime(9),
+            lector.IsDBNull(10) ? null : lector.GetDateTime(10)));
     }
 }

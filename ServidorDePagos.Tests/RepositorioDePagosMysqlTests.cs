@@ -2,13 +2,13 @@ using MySqlConnector;
 using ServidorDePagos.Dominio.Entidades;
 using ServidorDePagos.Dominio.Excepciones;
 using ServidorDePagos.Dominio.Reglas;
-using ServidorDePagos.Persistencia;
+using ServidorDePagos.Infraestructura;
 using static ServidorDePagos.Tests.Verificaciones;
 
 namespace ServidorDePagos.Tests;
 
 // Repositorio contra la base real creada con db/02-pagos.sql, con el usuario de la aplicación
-// (así también se prueba el GRANT). Cada prueba usa compradores propios y los borra al terminar.
+// (así también se prueba el GRANT). Cada prueba usa usuarios propios y los borra al terminar.
 internal static class RepositorioDePagosMysqlTests
 {
     private const string PrefijoDePrueba = "prueba_";
@@ -25,19 +25,19 @@ internal static class RepositorioDePagosMysqlTests
             () => Limpiando(conexiones, () => RechazoLibera(repositorio)));
         yield return new("M04 la resolución se guarda una sola vez",
             () => Limpiando(conexiones, () => ResolucionUnica(repositorio)));
-        yield return new("M05 listados por reserva, comprador y pendientes",
+        yield return new("M05 listados por reserva, usuario y pendientes",
             () => Limpiando(conexiones, () => Listados(repositorio)));
     }
 
     private static async Task GuardarYBuscar(MysqlRepositorioDePagos repositorio)
     {
-        Pago pago = Nuevo(Guid.NewGuid(), "4111 1111 1111 1234");
+        Pago pago = Nuevo(Guid.NewGuid(), "4111111111111234");
         await repositorio.AgregarAsync(pago);
         Pago? leido = await repositorio.BuscarAsync(pago.Id);
         Exigir(leido is not null, "El pago guardado debe encontrarse");
         Exigir(Comparable(leido!.TomarLectura()) == Comparable(pago.TomarLectura()),
             "Lo leído debe coincidir con lo guardado");
-        Exigir(MismoMilisegundo(leido.FechaDeRegistro, pago.FechaDeRegistro),
+        Exigir(MismoMilisegundo(leido.Creado, pago.Creado),
             "La fecha de registro vuelve igual y en UTC");
         Exigir(await repositorio.BuscarAsync(Guid.NewGuid()) is null, "Un id inexistente no se encuentra");
     }
@@ -57,7 +57,7 @@ internal static class RepositorioDePagosMysqlTests
 
     private static async Task RechazoLibera(MysqlRepositorioDePagos repositorio)
     {
-        Pago rechazado = Nuevo(Guid.NewGuid(), "4111 1111 1111 0000");
+        Pago rechazado = Nuevo(Guid.NewGuid(), "4111111111110000");
         await repositorio.AgregarAsync(rechazado);
         rechazado.Resolver(new AprobacionPorTarjeta());
         await repositorio.GuardarResolucionAsync(rechazado);
@@ -80,38 +80,37 @@ internal static class RepositorioDePagosMysqlTests
 
     private static async Task Listados(MysqlRepositorioDePagos repositorio)
     {
-        string comprador = PrefijoDePrueba + Guid.NewGuid().ToString("N")[..8];
+        string usuario = PrefijoDePrueba + Guid.NewGuid().ToString("N")[..8];
         Guid reserva = Guid.NewGuid();
-        Pago rechazado = Nuevo(reserva, "4111 1111 1111 0000", comprador);
+        Pago rechazado = Nuevo(reserva, "4111111111110000", usuario);
         await repositorio.AgregarAsync(rechazado);
         rechazado.Resolver(new AprobacionPorTarjeta());
         await repositorio.GuardarResolucionAsync(rechazado);
-        Pago pendiente = Nuevo(reserva, comprador: comprador);
+        Pago pendiente = Nuevo(reserva, usuario: usuario);
         await repositorio.AgregarAsync(pendiente);
 
         IReadOnlyList<Pago> deReserva = await repositorio.ListarDeReservaAsync(reserva);
         Exigir(deReserva.Select(p => p.Id).SequenceEqual(new[] { rechazado.Id, pendiente.Id }),
             "Los pagos de la reserva van del más viejo al más nuevo");
-        IReadOnlyList<Pago> delComprador = await repositorio.ListarDeCompradorAsync(comprador.ToUpperInvariant());
-        Exigir(delComprador.Select(p => p.Id).SequenceEqual(new[] { pendiente.Id, rechazado.Id }),
-            "Los pagos del comprador van del más nuevo al más viejo, sin distinguir mayúsculas");
+        IReadOnlyList<Pago> delUsuario = await repositorio.ListarDeUsuarioAsync(usuario.ToUpperInvariant());
+        Exigir(delUsuario.Select(p => p.Id).SequenceEqual(new[] { pendiente.Id, rechazado.Id }),
+            "Los pagos del usuario van del más nuevo al más viejo, sin distinguir mayúsculas");
         IReadOnlyList<Guid> pendientes = await repositorio.ListarPendientesAsync();
         Exigir(pendientes.Contains(pendiente.Id) && !pendientes.Contains(rechazado.Id),
             "Solo se listan los pendientes");
     }
 
-    private static Pago Nuevo(Guid reserva, string tarjeta = "4111 1111 1111 1111", string? comprador = null)
+    private static Pago Nuevo(Guid reserva, string tarjeta = "4111111111111111", string? usuario = null)
     {
-        Pago pago = Pago.Registrar(Guid.NewGuid(),
-            new ReservaAPagar(reserva, comprador ?? PrefijoDePrueba + "comprador", 2500.75m),
-            TarjetaTests.Valida(tarjeta));
-        return pago;
+        return Pago.Registrar(Guid.NewGuid(),
+            new ReservaAPagar(reserva, usuario ?? PrefijoDePrueba + "usuario", "Model Y", 2500.75m),
+            new DatosDelPago(TarjetaTests.Valida(tarjeta), "http://web:8080/api/webhooks/prueba"));
     }
 
     // DATETIME(3) redondea a milisegundos: la fecha se compara aparte, con esa tolerancia.
     private static LecturaDePago Comparable(LecturaDePago pago)
     {
-        return pago with { FechaDeRegistro = default };
+        return pago with { Creado = default };
     }
 
     private static bool MismoMilisegundo(DateTime una, DateTime otra)
@@ -129,7 +128,7 @@ internal static class RepositorioDePagosMysqlTests
         {
             await using MySqlConnection conexion = await conexiones.AbrirAsync();
             await using MySqlCommand borrar = new(
-                $"DELETE FROM pagos WHERE comprador LIKE '{PrefijoDePrueba}%'", conexion);
+                $"DELETE FROM pagos WHERE usuario LIKE '{PrefijoDePrueba}%'", conexion);
             await borrar.ExecuteNonQueryAsync();
         }
     }

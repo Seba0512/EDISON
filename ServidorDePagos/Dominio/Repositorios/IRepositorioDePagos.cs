@@ -13,8 +13,8 @@ public interface IRepositorioDePagos
     // SGP3: los pagos de una reserva, del más viejo al más nuevo.
     Task<IReadOnlyList<Pago>> ListarDeReservaAsync(Guid idReserva, CancellationToken token = default);
 
-    // CWP4: los pagos del comprador autenticado, del más nuevo al más viejo.
-    Task<IReadOnlyList<Pago>> ListarDeCompradorAsync(string comprador, CancellationToken token = default);
+    // CWP4: los pagos del usuario autenticado, del más nuevo al más viejo.
+    Task<IReadOnlyList<Pago>> ListarDeUsuarioAsync(string usuario, CancellationToken token = default);
 
     // Al arrancar se vuelven a encolar los pagos que quedaron sin resolver por un cierre.
     Task<IReadOnlyList<Guid>> ListarPendientesAsync(CancellationToken token = default);

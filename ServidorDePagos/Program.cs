@@ -3,7 +3,7 @@ using MySqlConnector;
 using ServidorDePagos;
 using ServidorDePagos.Dominio.Reglas;
 using ServidorDePagos.Dominio.Repositorios;
-using ServidorDePagos.Persistencia;
+using ServidorDePagos.Infraestructura;
 
 // Esqueleto del servidor de gestión de pagos: arma las dependencias y espera a la base. La API
 // REST, el procesamiento en segundo plano y la notificación al servidor principal se suman encima.

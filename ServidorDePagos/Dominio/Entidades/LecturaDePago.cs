@@ -5,10 +5,12 @@ namespace ServidorDePagos.Dominio.Entidades;
 public sealed record LecturaDePago(
     Guid Id,
     Guid IdReserva,
-    string Comprador,
+    string Usuario,
+    string Modelo,
     decimal Importe,
-    string UltimosDigitosDeTarjeta,
+    string TarjetaUltimos4,
     EstadoDePago Estado,
     string? MotivoDeRechazo,
-    DateTime FechaDeRegistro,
-    DateTime? FechaDeResolucion);
+    string? UrlWebhook,
+    DateTime Creado,
+    DateTime? Procesado);
