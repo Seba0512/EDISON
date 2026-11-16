@@ -10,6 +10,13 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
     private const string Columnas =
         "id, id_reserva, usuario, modelo, importe, tarjeta_ultimos4, estado, motivo_rechazo, url_webhook, creado, procesado";
 
+    // La fecha de notificación vive en notificaciones_pendientes: se trae con un LEFT JOIN porque
+    // solo los acreditados tienen fila.
+    private const string Lectura =
+        "SELECT p.id, p.id_reserva, p.usuario, p.modelo, p.importe, p.tarjeta_ultimos4, p.estado, " +
+        "p.motivo_rechazo, p.url_webhook, p.creado, p.procesado, n.enviado " +
+        "FROM pagos p LEFT JOIN notificaciones_pendientes n ON n.id_pago = p.id";
+
     private readonly FabricaDeConexionesMysql _conexiones;
 
     public MysqlRepositorioDePagos(FabricaDeConexionesMysql conexiones)
@@ -41,33 +48,48 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
     public async Task<Pago?> BuscarAsync(Guid idPago, CancellationToken token = default)
     {
         IReadOnlyList<Pago> encontrados = await ListarAsync(
-            "WHERE id = @valor", idPago.ToString(), token);
+            "WHERE p.id = @valor", idPago.ToString(), token);
         return encontrados.Count == 0 ? null : encontrados[0];
     }
 
     public Task<IReadOnlyList<Pago>> ListarDeReservaAsync(
         Guid idReserva, CancellationToken token = default)
-        => ListarAsync("WHERE id_reserva = @valor ORDER BY creado", idReserva.ToString(), token);
+        => ListarAsync("WHERE p.id_reserva = @valor ORDER BY p.creado", idReserva.ToString(), token);
 
     public Task<IReadOnlyList<Pago>> ListarDeUsuarioAsync(
         string usuario, CancellationToken token = default)
-        => ListarAsync("WHERE usuario = @valor ORDER BY creado DESC", usuario.Trim(), token);
+        => ListarAsync("WHERE p.usuario = @valor ORDER BY p.creado DESC", usuario.Trim(), token);
 
     public async Task<IReadOnlyList<Guid>> ListarPendientesAsync(CancellationToken token = default)
     {
         IReadOnlyList<Pago> pendientes = await ListarAsync(
-            "WHERE estado = @valor ORDER BY creado", nameof(EstadoDePago.Pendiente), token);
+            "WHERE p.estado = @valor ORDER BY p.creado", nameof(EstadoDePago.Pendiente), token);
         return pendientes.Select(pago => pago.Id).ToList();
     }
 
-    // El WHERE con estado Pendiente hace que solo la primera resolución quede guardada.
+    // El WHERE con estado Pendiente hace que solo la primera resolución quede guardada. Un
+    // acreditado deja su aviso al servidor principal en la misma transacción (SGP4): no puede
+    // quedar acreditado sin aviso ni con un aviso de un pago que no se acreditó.
     public async Task GuardarResolucionAsync(Pago pago, CancellationToken token = default)
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync(token);
+        await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync(token);
+        await ActualizarEstadoAsync(pago, conexion, transaccion, token);
+        if (pago.EstaAcreditado)
+        {
+            await CrearNotificacionAsync(pago, conexion, transaccion, token);
+        }
+
+        await transaccion.CommitAsync(token);
+    }
+
+    private static async Task ActualizarEstadoAsync(Pago pago, MySqlConnection conexion,
+        MySqlTransaction transaccion, CancellationToken token)
+    {
         await using MySqlCommand comando = new(
             "UPDATE pagos SET estado = @estado, motivo_rechazo = @motivoRechazo, " +
             "procesado = @procesado WHERE id = @id AND estado = @pendiente",
-            conexion);
+            conexion, transaccion);
         CargarParametros(comando, pago.TomarLectura());
         comando.Parameters.AddWithValue("@pendiente", nameof(EstadoDePago.Pendiente));
         if (await comando.ExecuteNonQueryAsync(token) == 0)
@@ -76,11 +98,22 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
         }
     }
 
+    private static async Task CrearNotificacionAsync(Pago pago, MySqlConnection conexion,
+        MySqlTransaction transaccion, CancellationToken token)
+    {
+        await using MySqlCommand comando = new(
+            "INSERT INTO notificaciones_pendientes (id_pago, intentos, proximo_envio) " +
+            "VALUES (@id, 0, @procesado)", conexion, transaccion);
+        comando.Parameters.AddWithValue("@id", pago.Id.ToString());
+        comando.Parameters.AddWithValue("@procesado", pago.Procesado);
+        await comando.ExecuteNonQueryAsync(token);
+    }
+
     private async Task<IReadOnlyList<Pago>> ListarAsync(
         string condicion, string valor, CancellationToken token)
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync(token);
-        await using MySqlCommand consulta = new($"SELECT {Columnas} FROM pagos {condicion}", conexion);
+        await using MySqlCommand consulta = new($"{Lectura} {condicion}", conexion);
         consulta.Parameters.AddWithValue("@valor", valor);
         await using MySqlDataReader lector = await consulta.ExecuteReaderAsync(token);
         List<Pago> pagos = new();
@@ -120,6 +153,7 @@ internal sealed class MysqlRepositorioDePagos : IRepositorioDePagos
             lector.IsDBNull(7) ? null : lector.GetString(7),
             lector.IsDBNull(8) ? null : lector.GetString(8),
             lector.GetDateTime(9),
-            lector.IsDBNull(10) ? null : lector.GetDateTime(10)));
+            lector.IsDBNull(10) ? null : lector.GetDateTime(10),
+            lector.IsDBNull(11) ? null : lector.GetDateTime(11)));
     }
 }

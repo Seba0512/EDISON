@@ -13,4 +13,5 @@ public sealed record LecturaDePago(
     string? MotivoDeRechazo,
     string? UrlWebhook,
     DateTime Creado,
-    DateTime? Procesado);
+    DateTime? Procesado,
+    DateTime? Notificado = null);

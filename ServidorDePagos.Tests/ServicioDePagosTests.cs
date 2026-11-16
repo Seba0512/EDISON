@@ -1,3 +1,4 @@
+using Contratos.Webhooks;
 using Microsoft.Extensions.Logging.Abstractions;
 using ServidorDePagos.Aplicacion;
 using ServidorDePagos.Dominio.Entidades;
@@ -27,6 +28,7 @@ internal static class ServicioDePagosTests
         yield return new("S08 los pagos de una reserva ajena no se muestran", PagosDeReservaAjena);
         yield return new("S09 el procesador reencola pendientes al arrancar y procesa los nuevos", Procesador);
         yield return new("S10 el procesador reintenta tras una falla técnica", ProcesadorReintenta);
+        yield return new("S11 la URL de webhook del comprobante se valida contra la lista blanca", UrlDeWebhook);
     }
 
     private static Escenario Armar()
@@ -169,6 +171,20 @@ internal static class ServicioDePagosTests
         }
     }
 
+    private static async Task UrlDeWebhook()
+    {
+        Escenario escenario = new(new PoliticaDeUrlDeWebhook(new[] { "webhook.site", "web" }));
+        string[] rechazadas = { "ftp://webhook.site/x", "http://mysql:3306", "http://servidor:5002/webhooks/pagos" };
+        foreach (string url in rechazadas)
+        {
+            await Excepcion<DatosInvalidosException>(() => escenario.RegistrarAsync(Guid.NewGuid(), TarjetaComun, url));
+        }
+
+        Exigir(escenario.Reservas.Reservadas.IsEmpty, "Una URL rechazada no llega a SP");
+        Pago pago = await escenario.RegistrarAsync(Guid.NewGuid(), TarjetaComun, "https://webhook.site/abc");
+        Exigir(pago.UrlWebhook == "https://webhook.site/abc", "Una URL de la lista se guarda");
+    }
+
     private sealed class Escenario
     {
         public RepositorioEnMemoria Repositorio { get; } = new();
@@ -176,10 +192,14 @@ internal static class ServicioDePagosTests
         public ColaDePagos Cola { get; } = new();
         public ServicioDePagos Servicio { get; }
 
-        public Escenario()
+        public Escenario() : this(new PoliticaDeUrlDeWebhook(Array.Empty<string>()))
         {
-            Servicio = new ServicioDePagos(Repositorio, Reservas, new AprobacionPorTarjeta(), Cola,
-                NullLogger<ServicioDePagos>.Instance);
+        }
+
+        public Escenario(PoliticaDeUrlDeWebhook urlsPermitidas)
+        {
+            Servicio = new ServicioDePagos(Repositorio, Reservas, new AprobacionPorTarjeta(), urlsPermitidas,
+                Cola, NullLogger<ServicioDePagos>.Instance);
         }
 
         public Task<Pago> RegistrarAsync(Guid reserva, string tarjeta, string? url = null)

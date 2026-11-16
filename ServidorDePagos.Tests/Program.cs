@@ -14,6 +14,7 @@ internal static class Ejecucion
         Console.WriteLine($"Pruebas del servidor de pagos | {RuntimeInformation.OSDescription} | .NET {Environment.Version}");
         IEnumerable<Prueba> casos = TarjetaTests.Casos().Concat(PagoTests.Casos())
             .Concat(ServicioDePagosTests.Casos()).Concat(ReservasRemotasTests.Casos())
+            .Concat(NotificacionesTests.Casos()).Concat(WebhookDelPrincipalTests.Casos())
             .Concat(ApiDePagosTests.Casos());
         if (args.Length == 2 && args[0] == "--mysql")
         {

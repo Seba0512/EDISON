@@ -1,3 +1,4 @@
+using Contratos.Webhooks;
 using Microsoft.Extensions.Logging;
 using ServidorDePagos.Dominio.Entidades;
 using ServidorDePagos.Dominio.Excepciones;
@@ -10,20 +11,21 @@ namespace ServidorDePagos.Aplicacion;
 // base, sin reglas propias. La API y el procesador en segundo plano solo hablan con esta clase.
 public sealed class ServicioDePagos
 {
-    private const int LargoMaximoDeUrlWebhook = 500;
-
     private readonly IRepositorioDePagos _repositorio;
     private readonly IReservasRemotas _reservas;
     private readonly IReglaDeAprobacion _regla;
+    private readonly PoliticaDeUrlDeWebhook _urlsPermitidas;
     private readonly ColaDePagos _cola;
     private readonly ILogger<ServicioDePagos> _registro;
 
     public ServicioDePagos(IRepositorioDePagos repositorio, IReservasRemotas reservas,
-        IReglaDeAprobacion regla, ColaDePagos cola, ILogger<ServicioDePagos> registro)
+        IReglaDeAprobacion regla, PoliticaDeUrlDeWebhook urlsPermitidas, ColaDePagos cola,
+        ILogger<ServicioDePagos> registro)
     {
         _repositorio = repositorio;
         _reservas = reservas;
         _regla = regla;
+        _urlsPermitidas = urlsPermitidas;
         _cola = cola;
         _registro = registro;
     }
@@ -111,21 +113,27 @@ public sealed class ServicioDePagos
             pago.Id, pago.IdReserva, pago.Estado);
     }
 
-    private static DatosDelPago ValidarDatos(PedidoDePago pedido)
+    private DatosDelPago ValidarDatos(PedidoDePago pedido)
     {
         if (pedido.IdReserva == Guid.Empty)
         {
             throw new DatosInvalidosException("Falta el identificador de la reserva");
         }
 
-        string? url = string.IsNullOrWhiteSpace(pedido.UrlWebhook) ? null : pedido.UrlWebhook.Trim();
-        if (url?.Length > LargoMaximoDeUrlWebhook)
+        return new DatosDelPago(Tarjeta.Crear(pedido.Tarjeta), ValidarUrlWebhook(pedido.UrlWebhook));
+    }
+
+    // SC3 sin SSRF (§8.4): se rechaza al registrar el pago, antes de que llegue a ningún servidor
+    // que le vaya a hacer un POST. Es opcional: vacía significa sin webhook.
+    private string? ValidarUrlWebhook(string? texto)
+    {
+        if (string.IsNullOrWhiteSpace(texto))
         {
-            throw new DatosInvalidosException(
-                $"La URL de webhook no puede superar los {LargoMaximoDeUrlWebhook} caracteres");
+            return null;
         }
 
-        return new DatosDelPago(Tarjeta.Crear(pedido.Tarjeta), url);
+        string url = texto.Trim();
+        return _urlsPermitidas.EsAdmisible(url, out string motivo) ? url : throw new DatosInvalidosException(motivo);
     }
 
     // SP ya apartó la reserva para este pago. Si no se puede guardar, se le devuelve la reserva para
