@@ -45,6 +45,12 @@ public abstract class ConsumidorDeCola : BackgroundService
     protected virtual bool EsTransitorio(Exception error)
         => error is DbException { IsTransient: true } or TimeoutException;
 
+    // Hook del Template Method: qué cola se consume. Por defecto, la durable de nombre fijo que ya
+    // declaró la topología. El servidor web lo redefine para declarar su cola exclusiva, con nombre
+    // generado por el broker (Topologia.DeclararColaDeCatalogoAsync).
+    protected virtual Task<string> DeclararColaAsync(IChannel canal, CancellationToken token)
+        => Task.FromResult(Cola);
+
     protected override async Task ExecuteAsync(CancellationToken detener)
     {
         _detener = detener;
@@ -52,11 +58,12 @@ public abstract class ConsumidorDeCola : BackgroundService
             await ConexionRabbit.AbrirAsync(_opciones, NombreDelCliente, Log, detener);
         await using IChannel canal = await conexion.CreateChannelAsync(cancellationToken: detener);
         await Topologia.DeclararAsync(canal, detener);
+        string cola = await DeclararColaAsync(canal, detener);
         await canal.BasicQosAsync(0, MensajesSinConfirmar, global: false, detener);
         AsyncEventingBasicConsumer consumidor = new(canal);
         consumidor.ReceivedAsync += (_, entrega) => AtenderAsync(canal, entrega);
-        await canal.BasicConsumeAsync(Cola, autoAck: false, consumidor, detener);
-        Log.LogInformation("Consumiendo la cola {Cola}", Cola);
+        await canal.BasicConsumeAsync(cola, autoAck: false, consumidor, detener);
+        Log.LogInformation("Consumiendo la cola {Cola}", cola);
         await EsperarDetencionAsync(detener);
         await CerrarAsync(canal, conexion);
     }
