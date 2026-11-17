@@ -1,5 +1,6 @@
 using System.Text;
 using Common;
+using Contratos.Mensajeria;
 using ServidorWebDeVentas.Aplicacion;
 
 namespace ServidorWebDeVentas;
@@ -16,6 +17,7 @@ internal sealed class ConfiguracionServidorWebDeVentas
     public Uri UrlPrincipalGrpc { get; private init; } = null!;
     public Uri UrlPagos { get; private init; } = null!;
     public OpcionesJwt Jwt { get; private init; } = null!;
+    public OpcionesRabbit Rabbit { get; private init; } = null!;
 
     public static ConfiguracionServidorWebDeVentas Cargar()
     {
@@ -27,7 +29,8 @@ internal sealed class ConfiguracionServidorWebDeVentas
                 LeerClaveJwt(),
                 ConfiguracionDeLaAplicacion.Leer("JWT_EMISOR", "edison"),
                 ConfiguracionDeLaAplicacion.Leer("JWT_AUDIENCIA", "edison-web"),
-                LeerDuracionDelToken())
+                LeerDuracionDelToken()),
+            Rabbit = OpcionesRabbit.Cargar()
         };
     }
 

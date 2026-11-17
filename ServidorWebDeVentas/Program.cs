@@ -40,6 +40,7 @@ static WebApplication Construir(string[] args, ConfiguracionServidorWebDeVentas 
     RegistrarSeguridad(constructor.Services, configuracion.Jwt);
     WebApplication aplicacion = constructor.Build();
     aplicacion.UseExceptionHandler();
+    aplicacion.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
     aplicacion.UseAuthentication();
     aplicacion.UseAuthorization();
     MapearRutas(aplicacion);
@@ -77,6 +78,9 @@ static void RegistrarAplicacion(IServiceCollection servicios, ConfiguracionServi
         })
         .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
     servicios.AddSingleton<PagosRemotos>();
+    servicios.AddSingleton(configuracion.Rabbit);
+    servicios.AddSingleton<CentralDeCatalogo>();
+    servicios.AddHostedService<ConsumidorDeCatalogo>();
     servicios.AddExceptionHandler<ManejadorDeErrores>();
     servicios.AddProblemDetails();
 }
@@ -112,4 +116,5 @@ static void MapearRutas(WebApplication aplicacion)
     SesionesEndpoints.Mapear(api);
     CatalogoEndpoints.Mapear(api);
     PagosEndpoints.Mapear(api);
+    CatalogoWebSocket.Mapear(aplicacion);
 }
