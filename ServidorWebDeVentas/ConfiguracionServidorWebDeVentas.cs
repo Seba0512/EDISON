@@ -9,10 +9,12 @@ namespace ServidorWebDeVentas;
 internal sealed class ConfiguracionServidorWebDeVentas
 {
     private const string UrlPrincipalPorDefecto = "http://localhost:5001";
+    private const string UrlPagosPorDefecto = "http://localhost:8082";
     private const int BytesMinimosDeLaClaveJwt = 32;
     private const int MinutosMaximosDelToken = 24 * 60;
 
     public Uri UrlPrincipalGrpc { get; private init; } = null!;
+    public Uri UrlPagos { get; private init; } = null!;
     public OpcionesJwt Jwt { get; private init; } = null!;
 
     public static ConfiguracionServidorWebDeVentas Cargar()
@@ -20,6 +22,7 @@ internal sealed class ConfiguracionServidorWebDeVentas
         return new ConfiguracionServidorWebDeVentas
         {
             UrlPrincipalGrpc = LeerUrl("PRINCIPAL_GRPC_URL", UrlPrincipalPorDefecto),
+            UrlPagos = LeerUrl("PAGOS_URL", UrlPagosPorDefecto),
             Jwt = new OpcionesJwt(
                 LeerClaveJwt(),
                 ConfiguracionDeLaAplicacion.Leer("JWT_EMISOR", "edison"),

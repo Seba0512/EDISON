@@ -69,6 +69,14 @@ static void RegistrarAplicacion(IServiceCollection servicios, ConfiguracionServi
     servicios.AddSingleton(proveedor => new Catalogo.CatalogoClient(proveedor.GetRequiredService<GrpcChannel>()));
     servicios.AddSingleton(proveedor => new Reservas.ReservasClient(proveedor.GetRequiredService<GrpcChannel>()));
     servicios.AddSingleton<IPrincipalRemoto, PrincipalRemoto>();
+    // Sin seguir redirecciones: el Bearer del usuario no tiene que terminar en otro lado.
+    servicios.AddHttpClient(PagosRemotos.NombreDelCliente, cliente =>
+        {
+            cliente.BaseAddress = configuracion.UrlPagos;
+            cliente.Timeout = TimeSpan.FromSeconds(10);
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+    servicios.AddSingleton<PagosRemotos>();
     servicios.AddExceptionHandler<ManejadorDeErrores>();
     servicios.AddProblemDetails();
 }
@@ -103,4 +111,5 @@ static void MapearRutas(WebApplication aplicacion)
     RouteGroupBuilder api = aplicacion.MapGroup("/api");
     SesionesEndpoints.Mapear(api);
     CatalogoEndpoints.Mapear(api);
+    PagosEndpoints.Mapear(api);
 }
