@@ -21,7 +21,8 @@ public interface IRepositorioDeModelos
     Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
         IReadOnlyCollection<EventoDeIntegracion>? eventos = null);
 
-    Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
+    // Sin actividad ni usuario cuando el cambio no lo hace un usuario (cambio de precio administrativo).
+    Task ActualizarAsync(VehiculoModelo modelo, Actividad? actividad, string? nombreUsuario,
         IReadOnlyCollection<EventoDeIntegracion>? eventos = null);
 
     Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
