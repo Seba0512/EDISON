@@ -1,9 +1,11 @@
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Common;
+using Microsoft.Extensions.DependencyInjection;
 using MySqlConnector;
 using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
+using Servidor.Http;
 using Servidor.Persistencia;
 
 namespace Servidor;
@@ -90,6 +92,13 @@ internal static class Program
 
         MarcaDeEjecucion marca = new(configuracion.ReceiptsDirectory);
         await using ServidorTcp servidor = new(configuracion, ejecutor);
+        // Los canales nuevos usan las mismas instancias que el protocolo TCP (trampa 10).
+        await using ServidorHttp servidorHttp = new(configuracion, servicios =>
+        {
+            servicios.AddSingleton(usuarios);
+            servicios.AddSingleton(modelos);
+            servicios.AddSingleton(reservas);
+        });
         bool ejecucionCompletada = false;
         try
         {
@@ -106,6 +115,7 @@ internal static class Program
             await reservas.ReprogramarPendientesAsync();
             cierre.Token.ThrowIfCancellationRequested();
             servidor.Iniciar();
+            await servidorHttp.IniciarAsync(cierre.Token);
             await EsperarCierreAsync(cierre.Token);
             ejecucionCompletada = true;
         }
@@ -113,6 +123,7 @@ internal static class Program
         {
             await apagado.CancelAsync();
             bool clientesCerrados = await servidor.DetenerAsync();
+            clientesCerrados &= await servidorHttp.DetenerAsync();
             // Con los clientes ya cerrados no entran reservas nuevas: solo quedan las que se resolvían.
             bool reservasCerradas = await reservas.EsperarResolucionesEnCursoAsync(EsperaMaximaDeResoluciones);
             // Entrar al finally no garantiza un cierre seguro: también se llega por errores de
