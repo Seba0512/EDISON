@@ -1,4 +1,5 @@
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Excepciones;
 using Servidor.Dominio.Repositorios;
 
@@ -48,7 +49,8 @@ public class ServicioDeModelos
             }
 
             await _modelos.AgregarAsync(
-                modelo, Actividad.ModeloCreado(ficha.Nombre), creador.NombreUsuario);
+                modelo, Actividad.ModeloCreado(ficha.Nombre), creador.NombreUsuario,
+                new[] { FabricaDeEventos.ModeloActualizado(modelo, confirmadas: 0) });
         }
         finally
         {
@@ -69,13 +71,16 @@ public class ServicioDeModelos
                 ExigirFechaDeEntregaFutura(ficha.Datos.FechaEntregaPrometida);
             }
 
+            int confirmadas = await _reservas.ContarConfirmadasAsync(modelo.Id);
             modelo.ModificarDatos(
                 ficha,
                 solicitante,
-                await _reservas.ContarConfirmadasAsync(modelo.Id),
+                confirmadas,
                 await _reservas.ContarActivasAsync(modelo.Id));
+            // Precio y stock cambian en vivo en el catálogo web (CWP3).
             await _modelos.ActualizarAsync(
-                modelo, Actividad.ModeloModificado(ficha.Nombre), solicitante.NombreUsuario);
+                modelo, Actividad.ModeloModificado(ficha.Nombre), solicitante.NombreUsuario,
+                new[] { FabricaDeEventos.ModeloActualizado(modelo, confirmadas) });
         }
         finally
         {
@@ -111,7 +116,8 @@ public class ServicioDeModelos
         try
         {
             await _modelos.EliminarAsync(
-                modelo, Actividad.ModeloEliminado(modelo.Nombre), solicitante.NombreUsuario);
+                modelo, Actividad.ModeloEliminado(modelo.Nombre), solicitante.NombreUsuario,
+                new[] { FabricaDeEventos.ModeloEliminado(modelo) });
         }
         catch
         {

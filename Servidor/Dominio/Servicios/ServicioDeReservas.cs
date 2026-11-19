@@ -1,4 +1,5 @@
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Excepciones;
 using Servidor.Dominio.Repositorios;
 
@@ -151,9 +152,12 @@ public class ServicioDeReservas
             }
 
             bool estabaPendiente = reserva.EstaPendiente;
+            bool estabaConfirmada = reserva.Estado == EstadoDeReserva.Confirmada;
             reserva.Cancelar();
             await _reservas.ActualizarEstadoAsync(
-                reserva, Actividad.ReservaCancelada(reserva.NombreDelModelo()));
+                reserva,
+                Actividad.ReservaCancelada(reserva.NombreDelModelo()),
+                await EventosDeCancelacionAsync(reserva, estabaConfirmada));
             if (estabaPendiente)
             {
                 // La espera se corta recién con la cancelación guardada: si la base falla, la reserva
@@ -263,6 +267,22 @@ public class ServicioDeReservas
         }
     }
 
+    // Cancelar una confirmada libera una unidad: además del aviso de la cancelación va la foto nueva
+    // del modelo. Se cuenta antes de guardar, así que la reserva todavía figura entre las confirmadas.
+    private async Task<IReadOnlyCollection<EventoDeIntegracion>> EventosDeCancelacionAsync(
+        Reserva reserva, bool estabaConfirmada)
+    {
+        List<EventoDeIntegracion> eventos = new() { FabricaDeEventos.ReservaCancelada(reserva, estabaConfirmada) };
+        if (estabaConfirmada && reserva.ModeloId is int idModelo
+            && await _modelos.BuscarPorIdAsync(idModelo) is VehiculoModelo modelo)
+        {
+            eventos.Add(FabricaDeEventos.ModeloActualizado(
+                modelo, await _reservas.ContarConfirmadasAsync(idModelo) - 1));
+        }
+
+        return eventos;
+    }
+
     private async Task<Reserva> ObtenerAsync(Guid idReserva)
     {
         return await _reservas.BuscarAsync(idReserva)
@@ -288,13 +308,20 @@ public class ServicioDeReservas
             VehiculoModelo modelo = await _modelos.BuscarPorIdAsync(reserva.ModeloId!.Value)
                 ?? throw new InvalidOperationException(
                     $"La reserva pendiente {idReserva} apunta a un modelo que no existe");
-            int disponibles = modelo.Stock - await _reservas.ContarConfirmadasAsync(modelo.Id);
-            if (disponibles > 0)
+            int confirmadas = await _reservas.ContarConfirmadasAsync(modelo.Id);
+            if (modelo.Stock - confirmadas > 0)
             {
                 reserva.Confirmar();
-                // Solo una confirmación cuenta como compra en el historial. Un rechazo no registra nada.
+                // Solo una confirmación cuenta como compra en el historial. Un rechazo no registra nada
+                // ni avisa a nadie: la disponibilidad no cambia.
                 await _reservas.ActualizarEstadoAsync(
-                    reserva, Actividad.Compra(reserva.NombreDelModelo()));
+                    reserva,
+                    Actividad.Compra(reserva.NombreDelModelo()),
+                    new[]
+                    {
+                        FabricaDeEventos.ReservaConfirmada(reserva),
+                        FabricaDeEventos.ModeloActualizado(modelo, confirmadas + 1)
+                    });
                 // DATETIME guarda segundos: la primera publicación usa el mismo snapshot que la recuperación.
                 Reserva persistida = await _reservas.BuscarAsync(idReserva)
                     ?? throw new InvalidOperationException($"No existe la reserva aprobada {idReserva}");

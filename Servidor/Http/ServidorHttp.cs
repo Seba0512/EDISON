@@ -82,7 +82,7 @@ internal sealed class ServidorHttp : IAsyncDisposable
             kestrel.Listen(configuracion.ListenIp, configuracion.PuertoGrpc,
                 endpoint => endpoint.Protocols = HttpProtocols.Http2);
             kestrel.Listen(configuracion.ListenIp, configuracion.PuertoWebhook,
-                endpoint => endpoint.Protocols = HttpProtocols.Http1AndHttp2);
+                endpoint => endpoint.Protocols = HttpProtocols.Http1);
         });
     }
 

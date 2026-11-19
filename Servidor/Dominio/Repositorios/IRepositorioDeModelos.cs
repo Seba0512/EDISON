@@ -1,4 +1,5 @@
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Excepciones;
 
 namespace Servidor.Dominio.Repositorios;
@@ -7,7 +8,7 @@ public sealed record ModeloConConfirmadas(VehiculoModelo Modelo, int Confirmadas
 
 // Puerto de persistencia de modelos. Las operaciones que además dejan una actividad en el
 // historial reciben la actividad, así la implementación puede guardar las dos cosas en una
-// sola transacción.
+// sola transacción, junto con los eventos de integración que produce el cambio (outbox, SP2).
 public interface IRepositorioDeModelos
 {
     Task<VehiculoModelo?> BuscarPorNombreAsync(string nombreModelo);
@@ -17,11 +18,14 @@ public interface IRepositorioDeModelos
     Task<IReadOnlyList<ModeloConConfirmadas>> ListarAsync();
 
     // Asigna el Id que le dio la base al modelo.
-    Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario);
+    Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
+        IReadOnlyCollection<EventoDeIntegracion>? eventos = null);
 
-    Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario);
+    Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
+        IReadOnlyCollection<EventoDeIntegracion>? eventos = null);
 
-    Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario);
+    Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
+        IReadOnlyCollection<EventoDeIntegracion>? eventos = null);
 }
 
 public static class RepositorioDeModelosExtensiones

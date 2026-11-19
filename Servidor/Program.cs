@@ -6,6 +6,7 @@ using MySqlConnector;
 using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
 using Servidor.Http;
+using Servidor.Mensajeria;
 using Servidor.Persistencia;
 
 namespace Servidor;
@@ -98,6 +99,9 @@ internal static class Program
             servicios.AddSingleton(usuarios);
             servicios.AddSingleton(modelos);
             servicios.AddSingleton(reservas);
+            servicios.AddSingleton(configuracion.Rabbit);
+            servicios.AddSingleton(new MysqlEventosSalientes(conexiones));
+            servicios.AddHostedService<PublicadorDeEventos>();
         });
         bool ejecucionCompletada = false;
         try
