@@ -2,6 +2,7 @@ using Contratos.Principal;
 using Grpc.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Excepciones;
 using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
@@ -158,6 +159,7 @@ internal static class CanalesGrpcTests
 
 internal sealed class ModelosEnMemoria : IRepositorioDeModelos
 {
+    public List<EventoDeIntegracion> Eventos { get; } = new();
     private readonly List<ModeloConConfirmadas> _modelos;
 
     public ModelosEnMemoria(params (VehiculoModelo Modelo, int Confirmadas)[] modelos)
@@ -173,9 +175,24 @@ internal sealed class ModelosEnMemoria : IRepositorioDeModelos
         _modelos.Select(m => m.Modelo).FirstOrDefault(m => m.Nombre.Equals(nombre, StringComparison.OrdinalIgnoreCase)));
     public Task<VehiculoModelo?> BuscarPorIdAsync(int id) => Task.FromResult(_modelos.Select(m => m.Modelo).FirstOrDefault(m => m.Id == id));
     public Task<IReadOnlyList<ModeloConConfirmadas>> ListarAsync() => Task.FromResult<IReadOnlyList<ModeloConConfirmadas>>(_modelos);
-    public Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string usuario) => throw new NotSupportedException();
-    public Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string usuario) => Task.CompletedTask;
-    public Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string usuario) => throw new NotSupportedException();
+    public Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
+    {
+        modelo.Id = _modelos.Count + 1;
+        _modelos.Add(new ModeloConConfirmadas(modelo, 0));
+        Eventos.AddRange(eventos ?? Array.Empty<EventoDeIntegracion>());
+        return Task.CompletedTask;
+    }
+    public Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
+    {
+        Eventos.AddRange(eventos ?? Array.Empty<EventoDeIntegracion>());
+        return Task.CompletedTask;
+    }
+    public Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
+    {
+        _modelos.RemoveAll(m => m.Modelo.Id == modelo.Id);
+        Eventos.AddRange(eventos ?? Array.Empty<EventoDeIntegracion>());
+        return Task.CompletedTask;
+    }
 }
 
 internal sealed class UsuariosEnMemoria : IRepositorioDeUsuarios
