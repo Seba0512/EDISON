@@ -25,9 +25,10 @@ internal sealed class MysqlRepositorioDeModelos : IRepositorioDeModelos
     public async Task<IReadOnlyList<ModeloConConfirmadas>> ListarAsync()
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync();
+        // Las vendidas ocupan stock igual que las confirmadas (mismo criterio que ContarConfirmadasAsync).
         await using MySqlCommand consulta = new(
             $"SELECT {Columnas}, (SELECT COUNT(*) FROM reservas r " +
-            "WHERE r.modelo_id = modelos.id AND r.estado = 'Confirmada') AS confirmadas " +
+            "WHERE r.modelo_id = modelos.id AND r.estado IN ('Confirmada', 'Vendida')) AS confirmadas " +
             "FROM modelos ORDER BY nombre",
             conexion);
         List<ModeloConConfirmadas> modelos = new();

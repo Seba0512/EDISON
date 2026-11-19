@@ -21,7 +21,7 @@ int omitidas = 0;
 IEnumerable<Prueba> casos = args.Length > 0 ? RecuperacionComprobantesTests.Casos()
     : Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(NumeracionComprobantesTests.Casos())
         .Concat(CierreInseguroTests.Casos()).Concat(RecuperacionComprobantesTests.Casos())
-        .Concat(ReservaVentaTests.Casos());
+        .Concat(ReservaVentaTests.Casos()).Concat(CanalesGrpcTests.Casos());
 foreach (var prueba in casos)
 {
     if (prueba.SoloWindows && !OperatingSystem.IsWindows())
@@ -473,10 +473,11 @@ internal sealed class ReservasDePrueba : IRepositorioDeReservas
     public Task ActualizarEstadoAsync(Reserva reserva, Actividad? actividad)
     {
         _guardada = reserva;
-        Confirmadas = reserva.Estado == EstadoDeReserva.Confirmada ? 1 : 0;
+        Confirmadas = reserva.Estado is EstadoDeReserva.Confirmada or EstadoDeReserva.Vendida ? 1 : 0;
         Activas = reserva.EstaActiva ? 1 : 0;
         return Task.CompletedTask;
     }
+    public Task ActualizarPagoEnCursoAsync(Reserva reserva) { _guardada = reserva; return Task.CompletedTask; }
     public Task<IReadOnlyList<Reserva>> ListarDeAsync(string usuario) => throw new NotSupportedException();
     public Task<IReadOnlyList<Reserva>> ListarPendientesAsync() => Task.FromResult<IReadOnlyList<Reserva>>(
         _guardada is { EstaPendiente: true } ? new[] { _guardada } : Array.Empty<Reserva>());

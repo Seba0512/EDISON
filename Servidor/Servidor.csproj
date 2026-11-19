@@ -9,10 +9,22 @@
 
     <ItemGroup>
       <ProjectReference Include="..\Common\Common.csproj" />
+      <ProjectReference Include="..\Contratos\Contratos.csproj" />
+    </ItemGroup>
+
+    <!-- Kestrel embebido (gRPC y webhook de pagos) junto al servidor TCP propio: el proyecto sigue
+         siendo una consola y solo suma el framework de ASP.NET Core. -->
+    <ItemGroup>
+      <FrameworkReference Include="Microsoft.AspNetCore.App" />
     </ItemGroup>
 
     <ItemGroup>
+      <PackageReference Include="Grpc.AspNetCore" Version="2.85.0" />
       <PackageReference Include="MySqlConnector" Version="2.6.2" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <Protobuf Include="..\Contratos\Protos\edison_principal.proto" GrpcServices="Server" Link="Protos\edison_principal.proto" />
     </ItemGroup>
 
     <ItemGroup>

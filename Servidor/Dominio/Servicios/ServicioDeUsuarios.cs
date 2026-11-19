@@ -51,7 +51,7 @@ public class ServicioDeUsuarios
             // Mismo error si no existe o la clave es incorrecta, para no revelar qué usuarios existen.
             if (usuario is null || !usuario.VerificarClave(clave))
             {
-                throw new DominioException("El usuario o la clave son incorrectos");
+                throw new CredencialesInvalidasException("El usuario o la clave son incorrectos");
             }
 
             await _actividades.RegistrarAsync(usuario.NombreUsuario, Actividad.InicioSesion());
