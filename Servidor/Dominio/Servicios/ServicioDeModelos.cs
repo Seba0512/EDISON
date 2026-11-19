@@ -132,6 +132,28 @@ public class ServicioDeModelos
         }
     }
 
+    // Lo usa el cliente administrativo por gRPC, ya autorizado con su token. El administrador no es
+    // un usuario del sistema, así que no deja actividad en ningún historial; sí avisa al catálogo.
+    public async Task<LecturaDeModelo> CambiarPrecioAdministrativoAsync(string nombreModelo, decimal precioNuevo)
+    {
+        await _candado.TomarAsync();
+        try
+        {
+            string nombre = nombreModelo?.Trim() ?? string.Empty;
+            VehiculoModelo modelo = await _modelos.BuscarPorNombreAsync(nombre)
+                ?? throw new RecursoInexistenteException($"No existe el modelo {nombre}");
+            modelo.CambiarPrecioAdministrativo(precioNuevo);
+            int confirmadas = await _reservas.ContarConfirmadasAsync(modelo.Id);
+            await _modelos.ActualizarAsync(modelo, actividad: null, nombreUsuario: null,
+                new[] { FabricaDeEventos.ModeloActualizado(modelo, confirmadas) });
+            return modelo.TomarLectura(confirmadas);
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
     // Devuelve el nombre de la imagen reemplazada para que la capa de arriba borre el archivo viejo.
     public async Task<string> CambiarImagenDeModeloAsync(
         string nombreModelo, string nuevoNombreArchivoImagen, Usuario solicitante)

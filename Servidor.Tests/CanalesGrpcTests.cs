@@ -182,7 +182,7 @@ internal sealed class ModelosEnMemoria : IRepositorioDeModelos
         Eventos.AddRange(eventos ?? Array.Empty<EventoDeIntegracion>());
         return Task.CompletedTask;
     }
-    public Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
+    public Task ActualizarAsync(VehiculoModelo modelo, Actividad? actividad, string? usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         Eventos.AddRange(eventos ?? Array.Empty<EventoDeIntegracion>());
         return Task.CompletedTask;
@@ -212,11 +212,12 @@ internal sealed class ActividadesEnMemoria : IRepositorioDeActividades
 // Contexto mínimo para llamar a los servicios gRPC sin Kestrel.
 internal sealed class ContextoGrpcDePrueba : ServerCallContext
 {
+    public ContextoGrpcDePrueba(Metadata? cabeceras = null) => RequestHeadersCore = cabeceras ?? new Metadata();
     protected override string MethodCore => "/prueba/Metodo";
     protected override string HostCore => "localhost";
     protected override string PeerCore => "ipv4:127.0.0.1:1";
     protected override DateTime DeadlineCore => DateTime.MaxValue;
-    protected override Metadata RequestHeadersCore { get; } = new();
+    protected override Metadata RequestHeadersCore { get; }
     protected override CancellationToken CancellationTokenCore => CancellationToken.None;
     protected override Metadata ResponseTrailersCore { get; } = new();
     protected override Status StatusCore { get; set; }

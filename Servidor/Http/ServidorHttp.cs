@@ -32,13 +32,17 @@ internal sealed class ServidorHttp : IAsyncDisposable
         // Las señales SIGTERM/SIGINT ya las atiende Program: el host no registra las suyas.
         constructor.Services.AddSingleton<IHostLifetime, SinCicloDeVidaPropio>();
         constructor.Services.Configure<HostOptions>(opciones => opciones.ShutdownTimeout = PlazoDeCierre);
-        constructor.Services.AddGrpc(opciones => opciones.Interceptors.Add<InterceptorDeErrores>());
+        // El de errores rodea a todos; el de administración solo al servicio que cambia precios.
+        constructor.Services.AddGrpc(opciones => opciones.Interceptors.Add<InterceptorDeErrores>())
+            .AddServiceOptions<AdministracionGrpc>(opciones => opciones.Interceptors.Add<InterceptorDeAdministracion>());
         registrarServicios(constructor.Services);
         _aplicacion = constructor.Build();
         _aplicacion.Use(SoloEnSuPuerto);
         _aplicacion.MapGrpcService<AutenticacionGrpc>();
         _aplicacion.MapGrpcService<CatalogoGrpc>();
         _aplicacion.MapGrpcService<ReservasGrpc>();
+        _aplicacion.MapGrpcService<AdministracionGrpc>();
+        WebhookDePagos.Mapear(_aplicacion);
     }
 
     public async Task IniciarAsync(CancellationToken token)

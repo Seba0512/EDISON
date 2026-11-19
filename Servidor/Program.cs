@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using MySqlConnector;
 using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
+using Servidor.Grpc;
 using Servidor.Http;
 using Servidor.Mensajeria;
 using Servidor.Persistencia;
@@ -89,6 +90,9 @@ internal static class Program
             comprobantes,
             configuracion.ReservationTimeout,
             apagado.Token);
+        // Las ventas llegan solo por el webhook de pagos, pero comparten el candado con todo lo demás.
+        ServicioDeVentas ventas = new(
+            new MysqlRepositorioDeVentas(conexiones), repositorioDeReservas, repositorioDeModelos, candado);
         EjecutorDeComandos ejecutor = new(usuarios, modelos, reservas, imagenes, comprobantes);
 
         MarcaDeEjecucion marca = new(configuracion.ReceiptsDirectory);
@@ -99,6 +103,9 @@ internal static class Program
             servicios.AddSingleton(usuarios);
             servicios.AddSingleton(modelos);
             servicios.AddSingleton(reservas);
+            servicios.AddSingleton(ventas);
+            servicios.AddSingleton(configuracion.FirmaDelWebhook);
+            servicios.AddSingleton(new TokenDeAdministracion(configuracion.TokenDeAdministracion));
             servicios.AddSingleton(configuracion.Rabbit);
             servicios.AddSingleton(new MysqlEventosSalientes(conexiones));
             servicios.AddHostedService<PublicadorDeEventos>();

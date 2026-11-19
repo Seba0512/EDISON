@@ -1,6 +1,7 @@
 using System.Net;
 using Common;
 using Contratos.Mensajeria;
+using Contratos.Webhooks;
 using MySqlConnector;
 
 namespace Servidor;
@@ -27,6 +28,10 @@ internal sealed class ConfiguracionServidor
     public bool BorrarDatosTrasCierreInseguro { get; private init; }
     // Broker de eventos (§11.3). La clave no tiene valor por defecto: sin ella el servidor no arranca.
     public OpcionesRabbit Rabbit { get; private init; } = null!;
+    // Secreto compartido con el servidor de pagos para verificar el webhook (§8.3). Obligatorio.
+    public FirmaDeWebhook FirmaDelWebhook { get; private init; } = null!;
+    // Vacío deshabilita el cambio de precio administrativo en lugar de dejarlo abierto.
+    public string TokenDeAdministracion { get; private init; } = string.Empty;
     public IPEndPoint Endpoint => new(ListenIp, ListenPort);
 
     public static ConfiguracionServidor Cargar()
@@ -44,7 +49,9 @@ internal sealed class ConfiguracionServidor
             MysqlConnectionString = LeerCadenaDeConexion(),
             BorrarDatosTrasCierreInseguro = ConfiguracionDeLaAplicacion.LeerBooleano(
                 "BORRAR_DATOS_TRAS_CIERRE_INSEGURO", true),
-            Rabbit = OpcionesRabbit.Cargar()
+            Rabbit = OpcionesRabbit.Cargar(),
+            FirmaDelWebhook = LeerFirmaDelWebhook(),
+            TokenDeAdministracion = ConfiguracionDeLaAplicacion.Leer("ADMIN_TOKEN", string.Empty).Trim()
         };
         configuracion.ExigirPuertosDistintos();
         return configuracion;
@@ -57,6 +64,18 @@ internal sealed class ConfiguracionServidor
         {
             throw new ConfiguracionInvalidaException(
                 "SERVIDOR_PUERTO, SERVIDOR_PUERTO_GRPC y SERVIDOR_PUERTO_WEBHOOK deben ser distintos");
+        }
+    }
+
+    private static FirmaDeWebhook LeerFirmaDelWebhook()
+    {
+        try
+        {
+            return new FirmaDeWebhook(ConfiguracionDeLaAplicacion.Leer("WEBHOOK_SECRETO"));
+        }
+        catch (ArgumentException excepcion)
+        {
+            throw new ConfiguracionInvalidaException($"La variable 'WEBHOOK_SECRETO' no es válida: {excepcion.Message}");
         }
     }
 
