@@ -1,5 +1,6 @@
 using System.Net;
 using Common;
+using Contratos.Mensajeria;
 using MySqlConnector;
 
 namespace Servidor;
@@ -24,6 +25,8 @@ internal sealed class ConfiguracionServidor
     // Un cierre inseguro (ventana cerrada, proceso matado) descarta todos los datos en el arranque
     // siguiente. En false, el servidor solo lo informa y conserva todo.
     public bool BorrarDatosTrasCierreInseguro { get; private init; }
+    // Broker de eventos (§11.3). La clave no tiene valor por defecto: sin ella el servidor no arranca.
+    public OpcionesRabbit Rabbit { get; private init; } = null!;
     public IPEndPoint Endpoint => new(ListenIp, ListenPort);
 
     public static ConfiguracionServidor Cargar()
@@ -40,7 +43,8 @@ internal sealed class ConfiguracionServidor
             ReservationTimeout = LeerPlazoDeResolucion(),
             MysqlConnectionString = LeerCadenaDeConexion(),
             BorrarDatosTrasCierreInseguro = ConfiguracionDeLaAplicacion.LeerBooleano(
-                "BORRAR_DATOS_TRAS_CIERRE_INSEGURO", true)
+                "BORRAR_DATOS_TRAS_CIERRE_INSEGURO", true),
+            Rabbit = OpcionesRabbit.Cargar()
         };
         configuracion.ExigirPuertosDistintos();
         return configuracion;
