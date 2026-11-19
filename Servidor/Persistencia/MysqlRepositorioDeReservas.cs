@@ -138,7 +138,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync(token);
         await using MySqlCommand consulta = new(
-            $"SELECT {Columnas} FROM reservas WHERE estado IN ('Confirmada', 'Cancelada') ORDER BY fecha_creacion", conexion);
+            $"SELECT {Columnas} FROM reservas WHERE estado IN ('Confirmada', 'Cancelada', 'Vendida') ORDER BY fecha_creacion", conexion);
         List<Reserva> reservas = new();
         await using MySqlDataReader lector = await consulta.ExecuteReaderAsync(token);
         while (await lector.ReadAsync(token))
@@ -149,11 +149,23 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
         return reservas;
     }
 
+    // Pago en curso: lo marca o lo libera el servidor de pagos. No cambia el estado ni deja actividad.
+    public async Task ActualizarPagoEnCursoAsync(Reserva reserva)
+    {
+        await using MySqlConnection conexion = await _conexiones.AbrirAsync();
+        await using MySqlCommand comando = new(
+            "UPDATE reservas SET id_pago_en_curso = @idPagoEnCurso WHERE id = @id", conexion);
+        comando.Parameters.AddWithValue("@idPagoEnCurso", reserva.IdPagoEnCurso?.ToString());
+        comando.Parameters.AddWithValue("@id", reserva.Id.ToString());
+        await comando.ExecuteNonQueryAsync();
+    }
+
+    // Una unidad vendida sigue ocupando stock: cuenta igual que una confirmada.
     public Task<int> ContarConfirmadasAsync(int idModelo)
-        => ContarAsync("estado = 'Confirmada'", idModelo);
+        => ContarAsync("estado IN ('Confirmada', 'Vendida')", idModelo);
 
     public Task<int> ContarActivasAsync(int idModelo)
-        => ContarAsync("estado IN ('Pendiente', 'Confirmada')", idModelo);
+        => ContarAsync("estado IN ('Pendiente', 'Confirmada', 'Vendida')", idModelo);
 
     private async Task<int> ContarAsync(string condicionDeEstado, int idModelo)
     {
