@@ -69,7 +69,7 @@ internal sealed class MysqlRepositorioDeModelos : IRepositorioDeModelos
         await transaccion.CommitAsync();
     }
 
-    public async Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
+    public async Task ActualizarAsync(VehiculoModelo modelo, Actividad? actividad, string? nombreUsuario,
         IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync();
@@ -89,7 +89,11 @@ internal sealed class MysqlRepositorioDeModelos : IRepositorioDeModelos
             await comando.ExecuteNonQueryAsync();
         }
 
-        await MysqlRepositorioDeActividades.InsertarAsync(conexion, transaccion, nombreUsuario, actividad);
+        if (actividad is not null && nombreUsuario is not null)
+        {
+            await MysqlRepositorioDeActividades.InsertarAsync(conexion, transaccion, nombreUsuario, actividad);
+        }
+
         await MysqlEventosSalientes.InsertarAsync(conexion, transaccion, eventos);
         await transaccion.CommitAsync();
     }
