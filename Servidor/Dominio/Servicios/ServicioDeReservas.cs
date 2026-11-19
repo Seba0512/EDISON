@@ -192,12 +192,16 @@ public class ServicioDeReservas
         }
     }
 
-    public async Task<IReadOnlyList<LecturaDeReserva>> ConsultarReservasDeAsync(Usuario usuario)
+    public Task<IReadOnlyList<LecturaDeReserva>> ConsultarReservasDeAsync(Usuario usuario)
+        => ConsultarReservasDeAsync(usuario.NombreUsuario);
+
+    // Los canales nuevos identifican al usuario por el nombre que trae su token, no por una sesión TCP.
+    public async Task<IReadOnlyList<LecturaDeReserva>> ConsultarReservasDeAsync(string nombreUsuario)
     {
         await _candado.TomarAsync();
         try
         {
-            return (await _reservas.ListarDeAsync(usuario.NombreUsuario))
+            return (await _reservas.ListarDeAsync(nombreUsuario?.Trim() ?? string.Empty))
                 .Select(reserva => reserva.TomarLectura())
                 .ToList();
         }
@@ -205,6 +209,64 @@ public class ServicioDeReservas
         {
             _candado.Liberar();
         }
+    }
+
+    public async Task<LecturaDeReserva> ConsultarReservaAsync(Guid idReserva)
+    {
+        await _candado.TomarAsync();
+        try
+        {
+            return (await ObtenerAsync(idReserva)).TomarLectura();
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
+    // SGP1: el servidor de pagos aparta la reserva antes de registrar el pago. Desde ese momento no
+    // se puede cancelar ni pagar con otro pago hasta que este se resuelva (venta o LiberarPago).
+    public async Task<LecturaDeReserva> ReservarParaPagoAsync(Guid idReserva, string nombreUsuario, Guid idPago)
+    {
+        await _candado.TomarAsync();
+        try
+        {
+            Reserva reserva = await ObtenerAsync(idReserva);
+            reserva.ReservarParaPago(idPago, nombreUsuario);
+            await _reservas.ActualizarPagoEnCursoAsync(reserva);
+            return reserva.TomarLectura();
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
+    // Pago rechazado: la reserva vuelve a poder pagarse o cancelarse. Un aviso repetido o de otro
+    // pago no cambia nada y no escribe en la base.
+    public async Task LiberarPagoAsync(Guid idReserva, Guid idPago)
+    {
+        await _candado.TomarAsync();
+        try
+        {
+            Reserva reserva = await ObtenerAsync(idReserva);
+            Guid? pagoAnterior = reserva.IdPagoEnCurso;
+            reserva.LiberarPago(idPago);
+            if (reserva.IdPagoEnCurso != pagoAnterior)
+            {
+                await _reservas.ActualizarPagoEnCursoAsync(reserva);
+            }
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
+    private async Task<Reserva> ObtenerAsync(Guid idReserva)
+    {
+        return await _reservas.BuscarAsync(idReserva)
+            ?? throw new RecursoInexistenteException($"No existe la reserva {idReserva}");
     }
 
     private async Task ResolverReservaAsync(Guid idReserva)

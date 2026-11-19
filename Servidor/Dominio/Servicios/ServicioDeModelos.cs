@@ -184,6 +184,28 @@ public class ServicioDeModelos
         }
     }
 
+    // Catálogo de los canales nuevos (web y cliente administrativo): a diferencia de BuscarAsync
+    // incluye los agotados, así el precio y la disponibilidad en cero se siguen viendo en vivo.
+    public async Task<IReadOnlyList<LecturaDeModelo>> ListarCatalogoAsync(string? texto)
+    {
+        FiltroDeModelos filtro = FiltroDeModelos.SinFiltros with
+        {
+            Texto = string.IsNullOrWhiteSpace(texto) ? null : texto
+        };
+        await _candado.TomarAsync();
+        try
+        {
+            return (await _modelos.ListarAsync())
+                .Select(item => item.Modelo.TomarLectura(item.Confirmadas))
+                .Where(modelo => Cumple(modelo, filtro))
+                .ToList();
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
     public async Task<LecturaDeModelo> ConsultarLecturaAsync(string nombreModelo)
     {
         await _candado.TomarAsync();
