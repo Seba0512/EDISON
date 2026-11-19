@@ -281,7 +281,7 @@ internal sealed class RepositorioConVentana : IRepositorioDeModelos
     public Task<VehiculoModelo?> BuscarPorIdAsync(int id) => _real.BuscarPorIdAsync(id);
     public Task<IReadOnlyList<ModeloConConfirmadas>> ListarAsync() => _real.ListarAsync();
     public Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null) => _real.AgregarAsync(modelo, actividad, usuario, eventos);
-    public Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null) => _real.ActualizarAsync(modelo, actividad, usuario, eventos);
+    public Task ActualizarAsync(VehiculoModelo modelo, Actividad? actividad, string? usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null) => _real.ActualizarAsync(modelo, actividad, usuario, eventos);
     public async Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         if (Antes is not null) await Antes();

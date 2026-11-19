@@ -22,7 +22,7 @@ int omitidas = 0;
 IEnumerable<Prueba> casos = args.Length > 0 ? RecuperacionComprobantesTests.Casos()
     : Pruebas.Casos().Concat(ComprobantesTests.Casos()).Concat(NumeracionComprobantesTests.Casos())
         .Concat(CierreInseguroTests.Casos()).Concat(RecuperacionComprobantesTests.Casos())
-        .Concat(ReservaVentaTests.Casos()).Concat(CanalesGrpcTests.Casos()).Concat(EventosDeIntegracionTests.Casos());
+        .Concat(ReservaVentaTests.Casos()).Concat(CanalesGrpcTests.Casos()).Concat(EventosDeIntegracionTests.Casos()).Concat(VentasYAdministracionTests.Casos());
 foreach (var prueba in casos)
 {
     if (prueba.SoloWindows && !OperatingSystem.IsWindows())
@@ -448,7 +448,7 @@ internal sealed class ModelosDePrueba : IRepositorioDeModelos
     public Task<IReadOnlyList<ModeloConConfirmadas>> ListarAsync() => Task.FromResult<IReadOnlyList<ModeloConConfirmadas>>(
         Modelo is null ? Array.Empty<ModeloConConfirmadas>() : new[] { new ModeloConConfirmadas(Modelo, 0) });
     public Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null) => throw new NotSupportedException();
-    public Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null) { Actualizaciones++; return Task.CompletedTask; }
+    public Task ActualizarAsync(VehiculoModelo modelo, Actividad? actividad, string? usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null) { Actualizaciones++; return Task.CompletedTask; }
     public async Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         if (EsperarAntesDeBorrar is not null) await EsperarAntesDeBorrar();
