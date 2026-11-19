@@ -449,6 +449,7 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     private readonly object _sincronizacion = new();
     public int Compras { get; private set; }
     public int Actualizaciones { get; private set; }
+    public int CambiosDePago { get; private set; }
     public bool FallarCancelacion { get; set; }
     public bool RedondearFechas { get; set; }
     public bool FallarPrimeraBusqueda { get; set; }
@@ -500,8 +501,13 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     public Task<IReadOnlyList<Reserva>> ListarParaComprobantesAsync(CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        return Task.FromResult(Copias(r => r.Estado is EstadoDeReserva.Confirmada or EstadoDeReserva.Cancelada));
+        return Task.FromResult(Copias(r => r.Estado is EstadoDeReserva.Confirmada or EstadoDeReserva.Cancelada or EstadoDeReserva.Vendida));
     }
-    public Task<int> ContarConfirmadasAsync(int id) => Task.FromResult(Copias(r => r.ModeloId == id && r.Estado == EstadoDeReserva.Confirmada).Count);
+    public Task ActualizarPagoEnCursoAsync(Reserva r)
+    {
+        lock (_sincronizacion) { _reservas[r.Id] = Copiar(r); CambiosDePago++; }
+        return Task.CompletedTask;
+    }
+    public Task<int> ContarConfirmadasAsync(int id) => Task.FromResult(Copias(r => r.ModeloId == id && r.Estado is EstadoDeReserva.Confirmada or EstadoDeReserva.Vendida).Count);
     public Task<int> ContarActivasAsync(int id) => Task.FromResult(Copias(r => r.ModeloId == id && r.EstaActiva).Count);
 }
