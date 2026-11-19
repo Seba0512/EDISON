@@ -2,8 +2,8 @@
 # rehaga solo cuando cambia lo que contiene. Contexto de build: la raíz del repositorio.
 
 # Etapa 1 - restore: solo los .csproj. Esta capa queda en caché mientras no cambien las
-# dependencias, así cambiar un .cs no vuelve a descargar paquetes NuGet. Contratos se copia ya
-# para cuando el servidor sume gRPC, la outbox y el webhook de pagos (§9.4).
+# dependencias, así cambiar un .cs no vuelve a descargar paquetes NuGet. Contratos trae los .proto
+# de gRPC, los eventos de la outbox y la firma del webhook de pagos (§9.4).
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS restore
 WORKDIR /src
 COPY Common/Common.csproj Common/
@@ -20,10 +20,12 @@ RUN dotnet publish Servidor/Servidor.csproj -c Release --no-restore -o /app/publ
 
 # Etapa 3 - final: solo el runtime de ASP.NET y los binarios publicados; sin SDK, código fuente ni
 # caché de NuGet. Es aspnet y no runtime porque Kestrel (gRPC y webhook) necesita el framework de
-# ASP.NET Core (trampa 8).
+# ASP.NET Core (trampa 8). ASPNETCORE_HTTP_PORTS va vacío: la imagen trae 8080, que acá es el
+# protocolo TCP propio, y Kestrel solo escucha en los puertos que fija el servidor.
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
-ENV SERVIDOR_IP_ESCUCHA=0.0.0.0 \
+ENV ASPNETCORE_HTTP_PORTS= \
+    SERVIDOR_IP_ESCUCHA=0.0.0.0 \
     SERVIDOR_PUERTO=8080 \
     SERVIDOR_PUERTO_GRPC=5001 \
     SERVIDOR_PUERTO_WEBHOOK=5002 \
