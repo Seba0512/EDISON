@@ -176,10 +176,10 @@ iniciar el servidor.
 - Servidor ejecutado localmente: escribir `salir` en su consola o presionar Ctrl+C. Es un cierre
   seguro y conserva todos los datos.
 - Aplicación completa con Docker: ejecutar `docker compose stop`. También es un cierre seguro.
-- Cerrar la ventana del servidor, matar el proceso o cortar la energía es un cierre inseguro: en el
-  próximo arranque el servidor descarta usuarios, modelos, reservas, historial, imágenes y
-  comprobantes. Para conservarlos igual, define `BORRAR_DATOS_TRAS_CIERRE_INSEGURO=false` en la
-  terminal o, con Docker, en el archivo `.env`.
+- Cerrar la ventana del servidor, matar el proceso o cortar la energía es un cierre inseguro: el
+  próximo arranque lo informa y conserva los datos. Para descartar usuarios, modelos, reservas,
+  historial, imágenes y comprobantes en ese caso, define `BORRAR_DATOS_TRAS_CIERRE_INSEGURO=true` en
+  la terminal o, con Docker, en el archivo `.env`.
 
 La marca `.servidor-en-ejecucion`, en la carpeta de comprobantes, se retira únicamente después de
 una ejecución y un cierre completos. Si falla la limpieza tras un cierre inseguro, el servidor no acepta clientes y
@@ -187,7 +187,8 @@ conserva esa marca para reintentar en el próximo arranque. La limpieza de compr
 Si MySQL ya confirmó el borrado pero quedan archivos sin eliminar, la base permanece vacía y el
 siguiente arranque repite la limpieza. No hay una transacción conjunta entre MySQL y los archivos.
 Un fallo o cancelación durante la inicialización, después de crear la marca, también la conserva.
-Si ocurre antes de crearla, no se crea una nueva. El valor predeterminado de borrado sigue siendo `true`.
+Si ocurre antes de crearla, no se crea una nueva. El valor predeterminado de borrado es `false`: con las ventas, los pagos y las estadísticas en otras
+bases, borrar solo la del servidor principal dejaría a los demás servicios con datos huérfanos.
 
 Las pruebas locales se ejecutan con `dotnet run --project Servidor.Tests -c Release`.
 Para ejecutar solamente las de progreso de comprobantes, usa
