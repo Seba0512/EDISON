@@ -1,5 +1,6 @@
 using MySqlConnector;
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Repositorios;
 
 namespace Servidor.Persistencia;
@@ -56,7 +57,8 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
         return await lector.ReadAsync() ? Leer(lector) : null;
     }
 
-    public async Task ActualizarEstadoAsync(Reserva reserva, Actividad? actividad)
+    public async Task ActualizarEstadoAsync(Reserva reserva, Actividad? actividad,
+        IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync();
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
@@ -86,6 +88,7 @@ internal sealed class MysqlRepositorioDeReservas : IRepositorioDeReservas
                 conexion, transaccion, reserva.NombreSolicitante, actividad);
         }
 
+        await MysqlEventosSalientes.InsertarAsync(conexion, transaccion, eventos);
         await transaccion.CommitAsync();
     }
 

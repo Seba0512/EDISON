@@ -1,5 +1,6 @@
 using MySqlConnector;
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Repositorios;
 
 namespace Servidor.Persistencia;
@@ -41,7 +42,8 @@ internal sealed class MysqlRepositorioDeModelos : IRepositorioDeModelos
         return modelos;
     }
 
-    public async Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario)
+    public async Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
+        IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync();
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
@@ -63,10 +65,12 @@ internal sealed class MysqlRepositorioDeModelos : IRepositorioDeModelos
         }
 
         await MysqlRepositorioDeActividades.InsertarAsync(conexion, transaccion, nombreUsuario, actividad);
+        await MysqlEventosSalientes.InsertarAsync(conexion, transaccion, eventos);
         await transaccion.CommitAsync();
     }
 
-    public async Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario)
+    public async Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
+        IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync();
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
@@ -86,11 +90,13 @@ internal sealed class MysqlRepositorioDeModelos : IRepositorioDeModelos
         }
 
         await MysqlRepositorioDeActividades.InsertarAsync(conexion, transaccion, nombreUsuario, actividad);
+        await MysqlEventosSalientes.InsertarAsync(conexion, transaccion, eventos);
         await transaccion.CommitAsync();
     }
 
     // Las reservas que ya no están activas conservan su nombre_modelo y quedan con modelo_id en NULL.
-    public async Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario)
+    public async Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string nombreUsuario,
+        IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         await using MySqlConnection conexion = await _conexiones.AbrirAsync();
         await using MySqlTransaction transaccion = await conexion.BeginTransactionAsync();
@@ -102,6 +108,7 @@ internal sealed class MysqlRepositorioDeModelos : IRepositorioDeModelos
         }
 
         await MysqlRepositorioDeActividades.InsertarAsync(conexion, transaccion, nombreUsuario, actividad);
+        await MysqlEventosSalientes.InsertarAsync(conexion, transaccion, eventos);
         await transaccion.CommitAsync();
     }
 
