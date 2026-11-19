@@ -24,7 +24,8 @@ internal sealed class ConfiguracionServidor
     public TimeSpan ReservationTimeout { get; private init; }
     public string MysqlConnectionString { get; private init; } = string.Empty;
     // Un cierre inseguro (ventana cerrada, proceso matado) descarta todos los datos en el arranque
-    // siguiente. En false, el servidor solo lo informa y conserva todo.
+    // siguiente solo si se pide con true. Por defecto se conservan: con ventas, pagos y estadísticas
+    // en otras bases, borrar solo esta las dejaría apuntando a reservas que ya no existen (trampa 3).
     public bool BorrarDatosTrasCierreInseguro { get; private init; }
     // Broker de eventos (§11.3). La clave no tiene valor por defecto: sin ella el servidor no arranca.
     public OpcionesRabbit Rabbit { get; private init; } = null!;
@@ -48,7 +49,7 @@ internal sealed class ConfiguracionServidor
             ReservationTimeout = LeerPlazoDeResolucion(),
             MysqlConnectionString = LeerCadenaDeConexion(),
             BorrarDatosTrasCierreInseguro = ConfiguracionDeLaAplicacion.LeerBooleano(
-                "BORRAR_DATOS_TRAS_CIERRE_INSEGURO", true),
+                "BORRAR_DATOS_TRAS_CIERRE_INSEGURO", false),
             Rabbit = OpcionesRabbit.Cargar(),
             FirmaDelWebhook = LeerFirmaDelWebhook(),
             TokenDeAdministracion = ConfiguracionDeLaAplicacion.Leer("ADMIN_TOKEN", string.Empty).Trim()

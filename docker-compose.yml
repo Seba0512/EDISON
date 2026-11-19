@@ -15,6 +15,8 @@ services:
       - ./db/03-estadisticas.sql:/docker-entrypoint-initdb.d/03-estadisticas.sql:ro
     healthcheck:
       # TCP + credenciales de la aplicación + esquema vigente, incluso si las tablas están vacías.
+      # Incluye las tablas del OB3 de las tres bases (trampa 7): un volumen creado con el esquema
+      # viejo no pasa a sano, así ningún servicio arranca contra tablas que no existen.
       test:
         - CMD-SHELL
         - >-
@@ -24,7 +26,10 @@ services:
           SELECT numero_comprobante FROM reservas LIMIT 0; SELECT 1 FROM actividades LIMIT 0;
           SELECT ultimo_numero FROM secuencias_comprobantes LIMIT 0;
           SELECT precio_reserva, id_pago_en_curso FROM reservas LIMIT 0;
-          SELECT 1 FROM ventas LIMIT 0; SELECT 1 FROM eventos_salientes LIMIT 0;"
+          SELECT 1 FROM ventas LIMIT 0; SELECT 1 FROM eventos_salientes LIMIT 0;
+          SELECT 1 FROM pagos.pagos LIMIT 0; SELECT 1 FROM pagos.notificaciones_pendientes LIMIT 0;
+          SELECT 1 FROM estadisticas.modelos LIMIT 0; SELECT 1 FROM estadisticas.ventas LIMIT 0;
+          SELECT 1 FROM estadisticas.eventos_procesados LIMIT 0;"
       interval: 3s
       timeout: 5s
       retries: 30
@@ -63,13 +68,28 @@ services:
       DIRECTORIO_IMAGENES: /app/imagenes
       DIRECTORIO_COMPROBANTES: /app/comprobantes
       PLAZO_RESERVA_SEGUNDOS: ${PLAZO_RESERVA_SEGUNDOS:-30}
-      BORRAR_DATOS_TRAS_CIERRE_INSEGURO: ${BORRAR_DATOS_TRAS_CIERRE_INSEGURO:-true}
+      BORRAR_DATOS_TRAS_CIERRE_INSEGURO: ${BORRAR_DATOS_TRAS_CIERRE_INSEGURO:-false}
+      # Kestrel embebido: gRPC (h2c) y webhook de pagos.
+      SERVIDOR_PUERTO_GRPC: "5001"
+      SERVIDOR_PUERTO_WEBHOOK: "5002"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USUARIO: ${RABBITMQ_USUARIO:?Definir RABBITMQ_USUARIO}
+      RABBITMQ_CLAVE: ${RABBITMQ_CLAVE:?Definir RABBITMQ_CLAVE}
+      WEBHOOK_SECRETO: ${WEBHOOK_SECRETO:?Definir WEBHOOK_SECRETO}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       TZ: America/Montevideo
     depends_on:
       mysql:
         condition: service_healthy
+      # El publicador reintenta solo si el broker no está, pero así arranca ya conectado.
+      rabbitmq:
+        condition: service_healthy
     ports:
       - "${EDISON_PUERTO_HOST:-8080}:8080"
+      # gRPC para el cliente administrativo y los ejecutables de Windows (localhost:5001).
+      - "${PRINCIPAL_GRPC_PUERTO_HOST:-5001}:5001"
+      # Webhook de pagos, para probarlo con Postman (firma válida e inválida).
+      - "${PRINCIPAL_WEBHOOK_PUERTO_HOST:-5002}:5002"
     volumes:
       - ${EDISON_DATOS:-./datos}/imagenes:/app/imagenes
       - ${EDISON_DATOS:-./datos}/comprobantes:/app/comprobantes

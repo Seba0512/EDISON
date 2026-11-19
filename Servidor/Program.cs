@@ -133,8 +133,12 @@ internal static class Program
         finally
         {
             await apagado.CancelAsync();
-            bool clientesCerrados = await servidor.DetenerAsync();
-            clientesCerrados &= await servidorHttp.DetenerAsync();
+            // Los dos canales dejan de aceptar pedidos a la vez: TCP espera hasta 10 s y Kestrel hasta
+            // 5 s, así el peor caso (10 s + 3 s de resoluciones) entra en los 20 s de gracia de Compose.
+            // Al detenerse Kestrel se detiene también el publicador: lo que quede en la outbox sale
+            // en el próximo arranque.
+            bool[] canalesCerrados = await Task.WhenAll(servidor.DetenerAsync(), servidorHttp.DetenerAsync());
+            bool clientesCerrados = canalesCerrados.All(cerrado => cerrado);
             // Con los clientes ya cerrados no entran reservas nuevas: solo quedan las que se resolvían.
             bool reservasCerradas = await reservas.EsperarResolucionesEnCursoAsync(EsperaMaximaDeResoluciones);
             // Entrar al finally no garantiza un cierre seguro: también se llega por errores de
