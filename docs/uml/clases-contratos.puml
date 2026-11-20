@@ -1,0 +1,97 @@
+@startuml clases-contratos
+title Proyecto Contratos: lo que comparten productores y consumidores
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 11
+skinparam packageStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 45
+hide empty members
+
+package "Protos (gRPC)" as Protos {
+  class "edison_principal.proto" as ProtoSP <<contrato>> {
+    Autenticacion · Catalogo
+    Reservas · Administracion
+  }
+  class "estadisticas.proto" as ProtoSEC <<contrato>> {
+    ObtenerDeModelo · SeguirModelo (stream)
+    ListarModelos · ObtenerGenerales
+  }
+}
+
+package "Eventos" as Eventos {
+  class RutasDeEventos <<static>> {
+    Exchange = edison.eventos
+    ExchangeMuertos = edison.dlx
+    reserva.confirmada · reserva.cancelada
+    venta.registrada · modelo.actualizado
+    modelo.eliminado
+  }
+  class ReservaConfirmada <<record>>
+  class ReservaCancelada <<record>>
+  class VentaRegistrada <<record>>
+  class ModeloActualizado <<record>>
+  class ModeloEliminado <<record>>
+}
+
+package "Mensajeria" as Mensajeria {
+  class Topologia <<static>> {
+    + DeclararAsync(canal)
+    + DeclararColaDeCatalogoAsync(canal) : nombre
+  }
+  class FormatoDeEvento <<static>> {
+    JSON camelCase
+    + CrearPropiedades(id, ruta, fecha)
+  }
+  class OpcionesRabbit {
+    host, puerto, usuario, clave
+    recuperación automática
+  }
+  class ConexionRabbit <<static>> {
+    + AbrirAsync(...) reintenta cada 5 s
+  }
+  abstract class ConsumidorDeCola <<BackgroundService>> {
+    # {abstract} Cola
+    # MensajesSinConfirmar = 1
+    # {abstract} ProcesarAsync(EventoRecibido)
+    # EsTransitorio(error)
+    # DeclararColaAsync(canal)
+    ack / nack / reencolar
+  }
+  class EventoRecibido {
+    Id (MessageId) · Ruta · Cuerpo
+    + Leer<T>()
+  }
+}
+
+package "Webhooks" as Webhooks {
+  class FirmaDeWebhook {
+    X-Edison-Firma: sha256=<hex>
+    + Firmar(cuerpo)
+    + EsValida(cuerpo, firma)
+  }
+  class PoliticaDeUrlDeWebhook {
+    http/https, ≤ 500, sin credenciales,
+    lista blanca opcional
+  }
+}
+
+ConsumidorDeCola ..> ConexionRabbit
+ConsumidorDeCola ..> Topologia
+ConsumidorDeCola ..> EventoRecibido
+ConexionRabbit ..> OpcionesRabbit
+EventoRecibido ..> FormatoDeEvento
+Topologia ..> RutasDeEventos
+
+note right of ConsumidorDeCola
+  Template Method: lo heredan
+  ConsumidorDeEventos (SEC),
+  ConsumidorDeVentas (SC) y
+  ConsumidorDeCatalogo (WEB).
+end note
+note bottom of Webhooks
+  FirmaDeWebhook: SGP firma, SP verifica.
+  PoliticaDeUrlDeWebhook: SGP valida al
+  registrar el pago, SC antes de enviar.
+end note
+@enduml

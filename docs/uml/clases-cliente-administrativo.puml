@@ -1,0 +1,83 @@
+@startuml clases-cliente-administrativo
+title Cliente administrativo (CA): clases principales
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 11
+skinparam packageStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 45
+hide empty members
+allowmixing
+
+class Program <<wiring>> {
+  un GrpcChannel por servidor
+}
+class Menu {
+  + EjecutarAsync()
+}
+class Opcion <<record>> {
+  Titulo · Servicio · Ejecutar · RequierePausa
+}
+
+package "Opciones (casos de uso de consola)" as Opciones {
+  class SeguimientoDeModelo {
+    CA1: stream hasta el Enter
+    + EjecutarAsync()
+  }
+  class ConsultaDeGenerales {
+    CA2: filtros opcionales
+    + EjecutarAsync()
+  }
+  class CriteriosDeGenerales {
+    desde, hasta (días locales), texto, top
+    + AMensaje() : FiltroGeneral
+  }
+  class CambioDePrecioAdministrativo {
+    + EjecutarAsync()
+  }
+}
+
+package "Remoto (indirección hacia gRPC)" as Remoto {
+  class EstadisticasRemotas {
+    + ListarModelosAsync()
+    + ObtenerGeneralesAsync(filtro)
+    + SeguirAsync(modelo, corte) : IAsyncEnumerable
+  }
+  class CatalogoAdministrado {
+    + ListarModelosAsync()
+    + CambiarPrecioAsync(modelo, precio)
+    metadata x-admin-token
+  }
+  class PlazoDeLlamada <<static>> {
+    deadline 5 s (unarias)
+  }
+  class ErroresRemotos <<static>> {
+    StatusCode -> mensaje
+  }
+}
+
+package "Vistas" as Vistas {
+  class Presentadores <<static>>
+  class LectorDeConsola <<static>>
+  class Consola <<static>>
+}
+
+rectangle "Servidor de estadísticas\n(gRPC 5003)" as SEC
+rectangle "Servidor principal\n(gRPC 5001)" as SP
+
+Program --> Menu
+Menu o-- Opcion
+Opcion ..> SeguimientoDeModelo
+Opcion ..> ConsultaDeGenerales
+Opcion ..> CambioDePrecioAdministrativo
+SeguimientoDeModelo --> EstadisticasRemotas
+ConsultaDeGenerales --> EstadisticasRemotas
+ConsultaDeGenerales ..> CriteriosDeGenerales
+CambioDePrecioAdministrativo --> CatalogoAdministrado
+EstadisticasRemotas ..> PlazoDeLlamada
+CatalogoAdministrado ..> PlazoDeLlamada
+Opciones ..> ErroresRemotos
+Opciones ..> Vistas
+EstadisticasRemotas --> SEC
+CatalogoAdministrado --> SP
+@enduml

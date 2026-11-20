@@ -1,10 +1,88 @@
 # 5. Docker y multi-stage
 
-> Parte de Sebastián Luciardi del capítulo 5. Acá están la medición single-stage contra
-> multi-stage del servidor principal (lo exige la letra) y la prueba de escalado de comprobantes.
-> La descripción de cada Dockerfile y del `docker-compose.yml` se completa al unir los capítulos.
+> Capítulo a cargo de Sebastián Luciardi.
 
-## 5.x Por qué multi-stage: medición del servidor principal
+Todas las aplicaciones que pueden correr en un contenedor tienen su Dockerfile, y RabbitMQ y MySQL
+corren con sus imágenes oficiales (la letra exige que RabbitMQ esté en Docker). Un único
+`docker-compose.yml` levanta toda la solución. Los comandos para usarlo están en el capítulo 7.
+
+## 5.1 Los Dockerfiles
+
+Los siete Dockerfiles siguen el mismo esquema de tres etapas. El contexto de build es la raíz del
+repositorio, porque casi todos los servicios dependen de `Common` y de `Contratos`.
+
+| Etapa | Imagen | Qué hace | Por qué así |
+|---|---|---|---|
+| `restore` | `sdk:8.0` | Copia **solo los `.csproj`** del servicio y de sus dependencias, y ejecuta `dotnet restore` | Esta capa queda en caché mientras no cambien las dependencias: cambiar un `.cs` no vuelve a bajar paquetes |
+| `build` | la anterior | Copia el código y ejecuta `dotnet publish -c Release --no-restore` | Se rehace solo si cambió el código |
+| `final` | `aspnet:8.0` o `runtime:8.0` | Copia únicamente lo publicado y define variables, puertos y `ENTRYPOINT` | Sin SDK, código fuente ni caché de NuGet |
+
+| Dockerfile | Imagen final | Por qué esa imagen | Puertos que expone |
+|---|---|---|---|
+| `Servidor/Dockerfile` | `aspnet:8.0` | Kestrel embebido para gRPC y el webhook | 8080 (TCP propio), 5001 (gRPC), 5002 (webhook) |
+| `ServidorDePagos/Dockerfile` | `aspnet:8.0` | API REST | 8080 |
+| `ServidorWebDeVentas/Dockerfile` | `aspnet:8.0` | API REST, WebSocket y archivos estáticos del cliente web | 8080 |
+| `ServidorDeEstadisticas/Dockerfile` | `aspnet:8.0` | gRPC | 5003 |
+| `ServidorDeComprobantes/Dockerfile` | `runtime:8.0` | *Worker* que solo consume RabbitMQ; el `HttpClient` de SC3 es parte del runtime base | ninguno |
+| `ClienteAdministrativo/Dockerfile` | `runtime:8.0` | Cliente de consola gRPC | ninguno |
+| `Cliente/Dockerfile` | `runtime:8.0` | Cliente de consola del OB1/OB2 | ninguno |
+
+`Servidor/Dockerfile.single-stage` no lo usa Compose: existe solo para repetir la medición de 5.3.
+
+El `.dockerignore` es una **lista blanca**: excluye todo (`**`) y vuelve a incluir solo las
+carpetas de los proyectos. Además excluye `bin`, `obj`, los datos locales, los `.env` y los propios
+Dockerfiles. Así el contexto que se envía al motor es chico, no viaja ningún secreto ni dato local, y
+editar un Dockerfile no invalida la capa del código fuente. La contracara es que un proyecto nuevo
+hay que agregarlo a la lista: si no, su Dockerfile falla con "file not found".
+
+## 5.2 El `docker-compose.yml`
+
+![Despliegue con Docker Compose](../uml/despliegue-compose.png)
+
+*Figura 5.1 — Contenedores, puertos publicados y volúmenes del proyecto `edison`.*
+
+| Servicio | Imagen | Puertos publicados | Depende de |
+|---|---|---|---|
+| `mysql` | `mysql:8.4` | ninguno (solo red interna) | — |
+| `rabbitmq` | `rabbitmq:3.13-management` | 5672 (AMQP), 15672 (panel) | — |
+| `servidor` | `Servidor/Dockerfile` | 8080, 5001, 5002 | `mysql` sano, `rabbitmq` sano |
+| `pagos` | `ServidorDePagos/Dockerfile` | 8082 → 8080 | `mysql` sano, `servidor` |
+| `web` | `ServidorWebDeVentas/Dockerfile` | 8081 → 8080 | `rabbitmq` sano, `servidor` |
+| `estadisticas` | `ServidorDeEstadisticas/Dockerfile` | 5003 | `mysql` sano, `rabbitmq` sano |
+| `comprobantes` | `ServidorDeComprobantes/Dockerfile` | ninguno | `rabbitmq` sano |
+| `cliente` | `Cliente/Dockerfile` | ninguno (perfil `cliente`) | `servidor` |
+| `cliente-admin` | `ClienteAdministrativo/Dockerfile` | ninguno (perfil `cliente`) | `estadisticas`, `servidor` |
+
+Decisiones del archivo:
+
+- **Una sola instancia de MySQL con una base por servicio.** `db/init.sql`, `db/02-pagos.sql` y
+  `db/03-estadisticas.sql` se montan en `/docker-entrypoint-initdb.d` y crean `edison`, `pagos` y
+  `estadisticas` la primera vez que arranca el volumen. Los dos últimos le dan permisos al usuario
+  `edison` sobre su base, porque la imagen de MySQL solo se los da sobre `MYSQL_DATABASE`.
+- **El *healthcheck* de MySQL consulta tablas del OB3 de las tres bases**, no solo el puerto. Los
+  servicios esperan con `depends_on: condition: service_healthy`, así ninguno arranca contra tablas
+  que no existen. Un volumen creado con el esquema del OB2 nunca pasa a sano, y eso se nota enseguida
+  en lugar de fallar con la primera venta.
+- **RabbitMQ con nombre de nodo fijo** (`hostname: edison-rabbit`): el broker guarda colas y
+  mensajes durables por nombre de nodo. Con el *hostname* aleatorio del contenedor, recrearlo
+  perdería los mensajes que estaban esperando.
+- **Volúmenes con nombre** para los datos de MySQL y RabbitMQ, y un *bind mount* (`./datos`, o lo
+  que indique `EDISON_DATOS`) para las imágenes, los comprobantes de reserva, los comprobantes de
+  venta y las descargas, para verlos desde la máquina.
+- **`comprobantes` sin `container_name` ni `ports`**: así `--scale comprobantes=N` no choca por
+  nombre ni por puerto (5.4).
+- **Los clientes de consola en el perfil `cliente`**: no arrancan con `up`, porque necesitan una
+  terminal interactiva. Se abren con `docker compose run --rm cliente` o `cliente-admin`, con
+  `stdin_open` y `tty`.
+- **Configuración por variables de entorno** tomadas del `.env`. Los secretos no tienen valor por
+  defecto (`${VARIABLE:?mensaje}`): si falta uno, Compose no arranca y dice cuál. Lo común a los
+  servicios que usan RabbitMQ va en un bloque reutilizable (`x-rabbit-env`).
+- **`stop_grace_period` de 20 s** en los servicios .NET y de 30 s en MySQL, para que el cierre
+  ordenado (confirmar o devolver los mensajes en curso, cerrar conexiones) llegue a terminar.
+- **Zona horaria `America/Montevideo`** en los contenedores de la solución, para que las fechas que se ven
+  coincidan con las de la máquina.
+
+## 5.3 Por qué multi-stage: medición del servidor principal
 
 La letra pide que el servidor principal use un build multi-stage y que se justifique con números
 concretos por qué puede ser mejor que un single-stage. Para eso se construyeron dos imágenes del
@@ -78,7 +156,7 @@ docker history edison-servidor:multi
 Measure-Command { docker build --no-cache -f Servidor/Dockerfile -t edison-servidor:multi . }
 ```
 
-## 5.y Escalar los comprobantes de venta (SC2)
+## 5.4 Escalar los comprobantes de venta (SC2)
 
 El servicio `comprobantes` no tiene `container_name` ni `ports` en el `docker-compose.yml`, así que
 Compose puede levantar varias réplicas sin choques de nombre ni de puerto:

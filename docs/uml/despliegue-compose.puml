@@ -1,0 +1,60 @@
+@startuml despliegue-compose
+title Despliegue con Docker Compose (proyecto edison)
+skinparam shadowing false
+skinparam defaultFontSize 11
+skinparam nodesep 35
+skinparam ranksep 45
+
+node "Máquina con Docker Desktop" as Host {
+  actor "Navegador / Postman" as Nav
+  actor "Consola" as Terminal
+
+  node "Red edison_default" as Red {
+    node "mysql\nmysql:8.4" as Mysql {
+      database "edison · pagos ·\nestadisticas" as Bases
+    }
+    node "rabbitmq\nrabbitmq:3.13-management" as Rabbit
+    node "servidor\nServidor/Dockerfile (multi-stage)" as Servidor
+    node "pagos\nServidorDePagos" as Pagos
+    node "web\nServidorWebDeVentas" as Web
+    node "estadisticas\nServidorDeEstadisticas" as Sec
+    node "comprobantes ×N\nServidorDeComprobantes\n(sin container_name ni ports)" as Sc
+    node "cliente / cliente-admin\nperfil «cliente», docker compose run" as Clientes
+  }
+
+  storage "Volumen mysql-datos" as VolMysql
+  storage "Volumen rabbitmq-datos" as VolRabbit
+  folder "./datos (bind mount)\nimagenes · comprobantes ·\ncomprobantes-venta · descargas" as Datos
+}
+
+Nav --> Web : 8081 HTTP + WebSocket
+Nav --> Pagos : 8082 REST
+Nav --> Servidor : 5002 webhook (Postman)
+Nav --> Rabbit : 15672 panel
+Terminal --> Servidor : 8080 TCP (cliente fuera de Docker)
+Terminal --> Clientes : docker compose run (interactivo)
+
+Servidor --> Mysql
+Pagos --> Mysql
+Sec --> Mysql
+Servidor --> Rabbit : publica
+Sec --> Rabbit : consume
+Sc --> Rabbit : consume
+Web --> Rabbit : consume
+Web --> Servidor : gRPC 5001
+Web --> Pagos : REST
+Pagos --> Servidor : gRPC 5001 + webhook 5002
+Clientes --> Servidor : TCP 8080 / gRPC 5001
+Clientes --> Sec : gRPC 5003
+
+Mysql --> VolMysql
+Rabbit --> VolRabbit
+Servidor --> Datos
+Sc --> Datos
+
+note bottom of Mysql
+  depends_on: service_healthy.
+  El healthcheck consulta tablas del OB3
+  de las tres bases (no solo el puerto).
+end note
+@enduml

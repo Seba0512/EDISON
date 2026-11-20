@@ -1,0 +1,38 @@
+@startuml topologia-rabbitmq
+title Topología de RabbitMQ: quién recibe cada evento (SP2, SC2, CWP3)
+skinparam shadowing false
+skinparam defaultFontSize 11
+skinparam nodesep 40
+skinparam ranksep 55
+left to right direction
+
+rectangle "Servidor principal" as SP {
+  rectangle "Tabla eventos_salientes\n(outbox, misma transacción\nque el cambio)" as Outbox
+  rectangle "PublicadorDeEventos\npublisher confirms\nmandatory, persistente\nMessageId = id del evento" as Publicador
+  Outbox --> Publicador
+}
+
+rectangle "RabbitMQ (rabbitmq:3.13-management)" as Broker {
+  rectangle "edison.eventos\n<<exchange topic, durable>>" as Exchange #LightYellow
+  queue "estadisticas.eventos\n<<durable, nombre fijo>>\nx-dead-letter-exchange = edison.dlx\nsi el servicio está caído, los eventos esperan acá" as ColaSEC
+  queue "comprobantes.ventas\n<<durable, nombre fijo>>\nx-dead-letter-exchange = edison.dlx\nla comparten todas las instancias" as ColaSC
+  queue "amq.gen-…\n<<exclusiva, auto-delete>>\nuna por instancia web; no durable a propósito:\nal volver, la web pide la foto por REST" as ColaWEB
+  rectangle "edison.dlx\n<<exchange fanout, durable>>" as DLX #MistyRose
+  queue "edison.muertos\n<<durable>>\nmensajes envenenados" as Muertos
+}
+
+rectangle "Servidor de estadísticas\nConsumidorDeEventos\nack manual, prefetch 10" as SEC
+rectangle "Servidor de comprobantes ×N\nConsumidorDeVentas\nack manual, prefetch 1\n(consumidores competidores)" as SC
+rectangle "Servidor web de ventas\nConsumidorDeCatalogo\n→ WebSocket /ws/catalogo" as WEB
+
+Publicador --> Exchange : publica con\nrouting key
+Exchange --> ColaSEC : reserva.confirmada\nreserva.cancelada\nventa.registrada\nmodelo.*
+Exchange --> ColaSC : venta.registrada
+Exchange --> ColaWEB : modelo.*
+ColaSEC --> SEC
+ColaSC --> SC
+ColaWEB --> WEB
+ColaSEC ..> DLX : rechazado\ndos veces
+ColaSC ..> DLX : rechazado\ndos veces
+DLX --> Muertos
+@enduml

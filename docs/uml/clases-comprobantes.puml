@@ -1,0 +1,80 @@
+@startuml clases-comprobantes
+title Servidor de comprobantes de venta (SC): clases principales por capa
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 11
+skinparam packageStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 45
+hide empty members
+allowmixing
+
+package "Entrada" as Entrada {
+  abstract class ConsumidorDeCola <<Contratos, BackgroundService>>
+  class ConsumidorDeVentas {
+    cola comprobantes.ventas
+    prefetch 1, ack manual
+    # ProcesarAsync(EventoRecibido)
+    # EsTransitorio(error)
+  }
+}
+
+package "Aplicacion" as Aplicacion {
+  class GeneracionDeComprobantes {
+    + GenerarAsync(VentaRegistrada) : ResultadoDeGeneracion
+  }
+  class OpcionesDeGeneracion <<record>> {
+    Demora
+    GeneradoPor (hostname)
+  }
+  interface IComprobantesDeVenta {
+    + Existe(archivo) : bool
+    + GuardarAsync(archivo, texto) : bool
+  }
+  interface INotificadorDeComprobantes {
+    + NotificarAsync(ComprobanteDeVenta)
+  }
+  class SinNotificacion <<Null Object>>
+}
+
+package "Dominio" as Dominio {
+  class ComprobanteDeVenta {
+    + NombreDeArchivo : fechaUTC-idVenta.txt
+    + UrlWebhook : string?
+    + Crear(VentaRegistrada, generadoPor)
+    + ArmarTexto() : string
+    + ArmarAviso() : AvisoDeComprobante
+  }
+  class AvisoDeComprobante <<record>>
+}
+
+package "Infraestructura" as Infraestructura {
+  class ComprobantesDeVentaEnDisco {
+    temporal único + File.Move
+    sin sobrescribir
+  }
+  class NotificadorWebhook {
+    timeout 5 s, sin redirecciones
+    hasta 3 intentos (5xx, 408, 429)
+    + ElegirDestino(comprobante) : Uri?
+  }
+  class PoliticaDeUrlDeWebhook <<Contratos>> {
+    + EsAdmisible(url, out motivo) : bool
+  }
+}
+
+folder "Volumen comprobantes-venta\n(compartido por las instancias)" as Volumen
+
+ConsumidorDeCola <|-- ConsumidorDeVentas
+ConsumidorDeVentas --> GeneracionDeComprobantes
+GeneracionDeComprobantes --> IComprobantesDeVenta
+GeneracionDeComprobantes --> INotificadorDeComprobantes
+GeneracionDeComprobantes --> OpcionesDeGeneracion
+GeneracionDeComprobantes ..> ComprobanteDeVenta
+ComprobanteDeVenta ..> AvisoDeComprobante
+ComprobantesDeVentaEnDisco ..|> IComprobantesDeVenta
+NotificadorWebhook ..|> INotificadorDeComprobantes
+SinNotificacion ..|> INotificadorDeComprobantes
+NotificadorWebhook --> PoliticaDeUrlDeWebhook
+ComprobantesDeVentaEnDisco --> Volumen
+@enduml
