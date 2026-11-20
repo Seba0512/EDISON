@@ -1,0 +1,30 @@
+# Servidor principal en una sola etapa: solo para medir contra el multi-stage (Servidor/Dockerfile).
+# No lo usa Compose. Es el Dockerfile del OB2 con Contratos y los puertos nuevos, y separa el
+# restore del código igual que el multi-stage. Así la única diferencia es que esta imagen se queda
+# con el SDK, el código fuente y la caché de NuGet.
+#
+#   docker build -f Servidor/Dockerfile.single-stage -t edison-servidor:single .
+FROM mcr.microsoft.com/dotnet/sdk:8.0
+
+WORKDIR /src
+COPY Common/Common.csproj Common/
+COPY Contratos/Contratos.csproj Contratos/
+COPY Servidor/Servidor.csproj Servidor/
+RUN dotnet restore Servidor/Servidor.csproj
+
+COPY Common/ Common/
+COPY Contratos/ Contratos/
+COPY Servidor/ Servidor/
+RUN dotnet publish Servidor/Servidor.csproj -c Release --no-restore -o /app /p:UseAppHost=false
+
+WORKDIR /app
+ENV ASPNETCORE_HTTP_PORTS= \
+    SERVIDOR_IP_ESCUCHA=0.0.0.0 \
+    SERVIDOR_PUERTO=8080 \
+    SERVIDOR_PUERTO_GRPC=5001 \
+    SERVIDOR_PUERTO_WEBHOOK=5002 \
+    DIRECTORIO_IMAGENES=/app/imagenes \
+    DIRECTORIO_COMPROBANTES=/app/comprobantes \
+    TZ=America/Montevideo
+EXPOSE 8080 5001 5002
+ENTRYPOINT ["dotnet", "Servidor.dll"]
