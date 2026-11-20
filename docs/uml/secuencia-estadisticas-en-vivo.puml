@@ -1,0 +1,44 @@
+@startuml secuencia-estadisticas-en-vivo
+title Estadísticas en vivo: del evento al cliente administrativo (SEC1, CA1)
+skinparam shadowing false
+skinparam defaultFontSize 11
+autonumber
+
+actor Administrador as Admin
+participant "Cliente administrativo\nSeguimientoDeModelo" as CA
+participant "EstadisticasGrpc\n.SeguirModelo" as Grpc
+participant "CentralDeSuscripciones" as Central
+participant "ConsumidorDeEventos\n+ ProyeccionDeEventos" as Consumidor
+database "Base estadisticas" as Base
+queue "estadisticas.eventos" as Cola
+participant "Servidor principal" as SP
+
+== El administrador elige un modelo ==
+Admin -> CA : opción 1, modelo
+CA -> Grpc : SeguirModelo({modelo}) (server streaming)
+Grpc -> Central : Suscribir(modelo)
+note right of Central : primero se suscribe y\ndespués lee la cifra actual:\nno se pierde un cambio del medio
+Grpc -> Base : cifra actual del modelo
+Grpc --> CA : EstadisticaDeModelo (foto actual)
+
+== Se confirma una reserva o se registra una venta ==
+SP -> Cola : reserva.confirmada / venta.registrada\n(MessageId = id del evento)
+Cola -> Consumidor : entrega (ack manual)
+Consumidor -> Base : BEGIN\nINSERT eventos_procesados(id)
+alt el id ya estaba (clave duplicada)
+  Consumidor -> Base : ROLLBACK (reentrega: no cuenta dos veces)
+else evento nuevo
+  Consumidor -> Base : SELECT … FOR UPDATE\nUPDATE modelos [+ INSERT ventas]\nCOMMIT
+  Consumidor -> Central : Publicar(cifras) después del commit
+  Central -> Grpc : Channel del suscriptor
+  Grpc --> CA : EstadisticaDeModelo (solo si avanza sobre la anterior)
+  CA -> Admin : muestra la cifra nueva
+end
+Consumidor -> Cola : BasicAck
+
+== El administrador corta con Enter ==
+Admin -> CA : Enter
+CA -> CA : cancela el token de la llamada
+CA -x Grpc : cancelación del stream
+Grpc -> Central : Dispose(): baja del suscriptor
+@enduml

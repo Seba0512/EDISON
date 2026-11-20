@@ -1,0 +1,116 @@
+@startuml clases-estadisticas
+title Servidor de estadísticas (SEC): clases principales por capa
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 11
+skinparam packageStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 45
+hide empty members
+allowmixing
+
+package "Grpc (adaptadores de entrada)" as Grpc {
+  class EstadisticasGrpc <<Estadisticas.EstadisticasBase>> {
+    + ObtenerDeModelo(ModeloConsultado)
+    + SeguirModelo(ModeloConsultado, stream)
+    + ListarModelos(Vacio)
+    + ObtenerGenerales(FiltroGeneral)
+  }
+  class InterceptorDeErrores <<Interceptor>> {
+    excepción -> InvalidArgument /
+    Unavailable / Internal
+  }
+  class TraduccionGrpc <<static>> {
+    mensajes gRPC <-> dominio
+  }
+}
+
+package "Aplicacion" as Aplicacion {
+  class ProyeccionDeEventos {
+    - manejadores : ruta -> ManejadorDeEvento
+    + Reconoce(ruta) : bool
+    + ProyectarAsync(EventoRecibido) : DatosDeEstadistica[]
+  }
+  class CentralDeSuscripciones {
+    + Suscribir(modelo) : Suscripcion
+    + Publicar(DatosDeEstadistica)
+    + CerrarTodas()
+  }
+  class Suscripcion <<IDisposable>> {
+    - canal : Channel<DatosDeEstadistica>
+    acotado (10), DropOldest
+    + Cambios : ChannelReader
+  }
+}
+
+package "Dominio" as Dominio {
+  class EstadisticaDeModelo {
+    + ReservasConfirmadas
+    + ReservasCanceladas
+    + Ventas
+    + Facturado
+    + Eliminado
+    + AplicarConfirmacion(fecha)
+    + AplicarCancelacion(fecha)
+    + AplicarVenta(VentaProyectada)
+    + RegistrarActualizacion(fecha)
+    + RegistrarBaja(fecha)
+  }
+  class DatosDeEstadistica <<record>> {
+    + AvanzaSobre(otra) : bool
+  }
+  class VentaProyectada
+  class FiltroDeGenerales {
+    desde?, hasta?, texto?, top (1..100)
+    + Crear(...) : FiltroDeGenerales
+  }
+  interface IAlmacenDeEstadisticas {
+    + IniciarAsync() : IProyeccionEnCurso
+  }
+  interface IProyeccionEnCurso {
+    + RegistrarEventoAsync(id) : bool
+    + ObtenerParaActualizarAsync(modelo)
+    + AgregarVentaAsync(venta) : bool
+    + GuardarAsync(estadistica)
+    + ConfirmarAsync()
+  }
+  interface IConsultasDeEstadisticas {
+    + ObtenerAsync(modelo)
+    + ListarModelosAsync()
+    + ObtenerGeneralesAsync(filtro)
+  }
+}
+
+package "Infraestructura" as Infraestructura {
+  class ConsumidorDeEventos <<BackgroundService>> {
+    cola estadisticas.eventos
+    prefetch 10
+  }
+  abstract class ConsumidorDeCola <<Contratos>>
+  class MysqlAlmacenDeEstadisticas {
+    transacción + SELECT … FOR UPDATE
+  }
+  class MysqlConsultasDeEstadisticas
+  class EsperaDeLaBaseDeDatos <<IHostedService>>
+}
+
+database "Base estadisticas\nmodelos · ventas ·\neventos_procesados" as Base
+
+EstadisticasGrpc --> IConsultasDeEstadisticas
+EstadisticasGrpc --> CentralDeSuscripciones
+EstadisticasGrpc ..> TraduccionGrpc
+CentralDeSuscripciones *-- Suscripcion
+ConsumidorDeCola <|-- ConsumidorDeEventos
+ConsumidorDeEventos --> ProyeccionDeEventos
+ConsumidorDeEventos --> CentralDeSuscripciones : después del commit
+ProyeccionDeEventos --> IAlmacenDeEstadisticas
+ProyeccionDeEventos ..> EstadisticaDeModelo
+EstadisticaDeModelo ..> DatosDeEstadistica
+EstadisticaDeModelo ..> VentaProyectada
+IConsultasDeEstadisticas ..> FiltroDeGenerales
+IAlmacenDeEstadisticas ..> IProyeccionEnCurso
+MysqlAlmacenDeEstadisticas ..|> IAlmacenDeEstadisticas
+MysqlConsultasDeEstadisticas ..|> IConsultasDeEstadisticas
+MysqlAlmacenDeEstadisticas --> Base
+MysqlConsultasDeEstadisticas --> Base
+@enduml
