@@ -29,4 +29,10 @@
       <InternalsVisibleTo Include="ServidorWebDeVentas.Tests" />
     </ItemGroup>
 
+    <!-- El cliente web también se copia junto al .dll al compilar: así se sirve aunque el
+         ejecutable se lance desde otra carpeta (ver ClienteWeb.ElegirArchivos). -->
+    <ItemGroup>
+      <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>
