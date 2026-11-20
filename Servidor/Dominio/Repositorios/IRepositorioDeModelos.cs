@@ -31,11 +31,13 @@ public interface IRepositorioDeModelos
 
 public static class RepositorioDeModelosExtensiones
 {
+    // RecursoInexistenteException hereda de DominioException: el protocolo TCP responde igual que
+    // antes y gRPC lo traduce a NotFound (404 en la web) en lugar de FailedPrecondition (409).
     public static async Task<VehiculoModelo> ObtenerAsync(
         this IRepositorioDeModelos repositorio, string nombreModelo)
     {
         string nombre = nombreModelo?.Trim() ?? string.Empty;
         return await repositorio.BuscarPorNombreAsync(nombre)
-            ?? throw new DominioException($"No existe el modelo {nombre}");
+            ?? throw new RecursoInexistenteException($"No existe el modelo {nombre}");
     }
 }
