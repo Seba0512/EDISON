@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Edison · Ventas</title>
+    <!-- Sin recursos externos (R5): ni CDN, ni fuentes, ni íconos remotos. Todo sale de wwwroot. -->
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="estilos.css">
+    <script src="app.js" defer></script>
+</head>
+<body>
+<header class="barra">
+    <h1>Edison <span class="sutil">· Ventas</span></h1>
+
+    <!-- CWP1: login y logout stateless. El token vive en sessionStorage. -->
+    <form id="form-login" class="login" autocomplete="on">
+        <label>Usuario <input id="login-usuario" name="usuario" autocomplete="username" required></label>
+        <label>Clave <input id="login-clave" name="clave" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Ingresar</button>
+    </form>
+    <div id="sesion" class="sesion" hidden>
+        <span>Hola, <strong id="sesion-usuario"></strong></span>
+        <button id="boton-salir" type="button" class="secundario">Salir</button>
+    </div>
+</header>
+
+<p id="aviso" class="aviso" role="status" aria-live="polite" hidden></p>
+
+<main>
+    <!-- CWP2 y CWP3: catálogo público que se actualiza solo por WebSocket. -->
+    <section aria-labelledby="titulo-catalogo">
+        <div class="encabezado">
+            <h2 id="titulo-catalogo">Catálogo</h2>
+            <span id="estado-vivo" class="vivo desconectado" title="Conexión del catálogo en vivo">Conectando…</span>
+        </div>
+        <table>
+            <thead>
+            <tr>
+                <th scope="col">Modelo</th>
+                <th scope="col" class="opcional">Descripción</th>
+                <th scope="col" class="numero">Precio</th>
+                <th scope="col" class="numero">Disponibles</th>
+            </tr>
+            </thead>
+            <tbody id="tabla-catalogo"></tbody>
+        </table>
+        <p id="catalogo-vacio" class="vacio" hidden>No hay modelos en el catálogo.</p>
+    </section>
+
+    <!-- CWP4: solo con sesión iniciada. -->
+    <section id="seccion-reservas" aria-labelledby="titulo-reservas" hidden>
+        <div class="encabezado">
+            <h2 id="titulo-reservas">Mis reservas confirmadas</h2>
+            <button id="boton-recargar-reservas" type="button" class="secundario chico">Actualizar</button>
+        </div>
+        <table>
+            <thead>
+            <tr>
+                <th scope="col">Modelo</th>
+                <th scope="col">Reserva</th>
+                <th scope="col" class="numero">Precio reservado</th>
+                <th scope="col"><span class="oculto">Acción</span></th>
+            </tr>
+            </thead>
+            <tbody id="tabla-reservas"></tbody>
+        </table>
+        <p id="reservas-vacio" class="vacio" hidden>No tenés reservas confirmadas pendientes de pago.</p>
+    </section>
+
+    <section id="seccion-pagos" aria-labelledby="titulo-pagos" hidden>
+        <div class="encabezado">
+            <h2 id="titulo-pagos">Mis pagos</h2>
+            <button id="boton-recargar-pagos" type="button" class="secundario chico">Actualizar</button>
+        </div>
+        <table>
+            <thead>
+            <tr>
+                <th scope="col">Modelo</th>
+                <th scope="col" class="numero">Importe</th>
+                <th scope="col">Tarjeta</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Registrado</th>
+                <th scope="col">Procesado</th>
+            </tr>
+            </thead>
+            <tbody id="tabla-pagos"></tbody>
+        </table>
+        <p id="pagos-vacio" class="vacio" hidden>Todavía no registraste pagos.</p>
+    </section>
+</main>
+
+<!-- Formulario de pago: tarjeta y URL de webhook opcional (§10.2). -->
+<dialog id="dialogo-pago" aria-labelledby="titulo-pago">
+    <form id="form-pago" method="dialog">
+        <h2 id="titulo-pago">Pagar reserva</h2>
+        <p id="pago-resumen" class="sutil"></p>
+        <label>Número de tarjeta
+            <input id="pago-tarjeta" name="tarjeta" inputmode="numeric" autocomplete="off"
+                   pattern="[0-9 ]{13,23}" maxlength="23" required placeholder="4111 1111 1111 1111">
+        </label>
+        <p class="ayuda">Simulación: una tarjeta terminada en 0000 se rechaza.</p>
+        <label><span>URL de webhook para el comprobante <span class="sutil">(opcional)</span></span>
+            <input id="pago-webhook" name="urlWebhook" type="url" maxlength="500" autocomplete="off"
+                   placeholder="https://…">
+        </label>
+        <p id="pago-error" class="error" role="alert" hidden></p>
+        <div class="acciones">
+            <button type="button" id="boton-cancelar-pago" class="secundario">Cancelar</button>
+            <button type="submit" id="boton-confirmar-pago">Pagar</button>
+        </div>
+    </form>
+</dialog>
+</body>
+</html>

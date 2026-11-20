@@ -13,7 +13,7 @@ internal static class Ejecucion
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         Console.WriteLine($"Pruebas del servidor web | {RuntimeInformation.OSDescription} | .NET {Environment.Version}");
         IEnumerable<Prueba> casos = PrincipalRemotoTests.Casos().Concat(CambiosDelCatalogoTests.Casos())
-            .Concat(ApiWebTests.Casos()).Concat(CatalogoEnVivoTests.Casos());
+            .Concat(ApiWebTests.Casos()).Concat(CatalogoEnVivoTests.Casos()).Concat(ClienteWebTests.Casos());
         if (args.Contains("--rabbit"))
         {
             casos = casos.Concat(CatalogoEnVivoTests.CasosConRabbit());

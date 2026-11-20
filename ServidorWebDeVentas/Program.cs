@@ -11,9 +11,9 @@ using ServidorWebDeVentas.Api;
 using ServidorWebDeVentas.Aplicacion;
 using ServidorWebDeVentas.Infraestructura;
 
-// Servidor web de ventas (BFF del navegador, §10.2): login JWT, catálogo y reservas por gRPC contra
-// el servidor principal, pagos reenviados al servidor de pagos y catálogo en vivo por WebSocket con
-// los eventos de RabbitMQ. Este archivo solo arma las piezas (wiring).
+// Servidor web de ventas (BFF del navegador, §10.2): sirve el cliente web (wwwroot), login JWT,
+// catálogo y reservas por gRPC contra el servidor principal, pagos reenviados al servidor de pagos y
+// catálogo en vivo por WebSocket con los eventos de RabbitMQ. Este archivo solo arma las piezas (wiring).
 Console.OutputEncoding = Encoding.UTF8;
 try
 {
@@ -40,6 +40,7 @@ static WebApplication Construir(string[] args, ConfiguracionServidorWebDeVentas 
     RegistrarSeguridad(constructor.Services, configuracion.Jwt);
     WebApplication aplicacion = constructor.Build();
     aplicacion.UseExceptionHandler();
+    ClienteWeb.Servir(aplicacion);
     aplicacion.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
     aplicacion.UseAuthentication();
     aplicacion.UseAuthorization();
