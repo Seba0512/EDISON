@@ -1,0 +1,151 @@
+@startuml clases-pagos
+title Servidor de gestión de pagos (SGP): clases principales por capa
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 11
+skinparam packageStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 45
+hide empty members
+
+package "Api (adaptadores de entrada)" as Api {
+  class PagosController <<ApiController>> {
+    + RegistrarAsync(PedidoDePagoHttp) : 202 + Location
+    + ConsultarAsync(id) : PagoHttp
+    + ListarAsync() : PagoHttp[]
+    + ReenviarNotificacionAsync(id) : 202
+  }
+  class ReservasPagosController <<ApiController>> {
+    + ListarAsync(idReserva) : PagoHttp[]
+  }
+  class FiltroDeExcepciones <<IExceptionFilter>> {
+    excepción -> ProblemDetails
+    400 / 403 / 404 / 409 / 503 / 500
+  }
+}
+
+package "Aplicacion (casos de uso)" as Aplicacion {
+  class ServicioDePagos {
+    + RegistrarAsync(usuario, PedidoDePago) : Pago
+    + ConsultarAsync(idPago, usuario) : Pago
+    + ListarDeUsuarioAsync(usuario)
+    + ListarDeReservaAsync(idReserva, usuario)
+    + ProcesarAsync(idPago)
+  }
+  class ServicioDeNotificaciones {
+    + EntregarVencidasAsync()
+    + EntregarAsync(idPago)
+    + ReenviarAsync(Pago)
+  }
+  class ColaDePagos {
+    Channel<Guid>
+  }
+  class ColaDeNotificaciones {
+    Channel<Guid>
+  }
+  class PoliticaDeReintentos {
+    + EsperaTras(intentos) (2, 4, 8... 60 s)
+  }
+  interface IReservasRemotas {
+    + ReservarParaPagoAsync(PedidoDeReserva) : ReservaAPagar
+    + LiberarPagoAsync(Pago)
+  }
+  interface IWebhookDelPrincipal {
+    + EnviarAsync(AvisoDePagoAcreditado) : ResultadoDeEntrega
+  }
+}
+
+package "Dominio" as Dominio {
+  class Pago {
+    + Id, IdReserva, Usuario, Modelo
+    + Importe (precio congelado de la reserva)
+    + Estado : EstadoDePago
+    + MotivoDeRechazo, UrlWebhook
+    + Creado, Procesado, Notificado
+    + {static} Registrar(id, ReservaAPagar, DatosDelPago) : Pago
+    + Resolver(IReglaDeAprobacion)
+    + ExigirQueSePuedaNotificar()
+    + FueHechoPor(usuario) : bool
+  }
+  enum EstadoDePago {
+    Pendiente
+    Acreditado
+    Rechazado
+  }
+  class Tarjeta <<objeto valor>> {
+    + UltimosDigitos
+    + {static} Crear(numero) (13 a 19 dígitos)
+  }
+  interface IReglaDeAprobacion <<Strategy>> {
+    + Evaluar(Pago) : ResultadoDeAprobacion
+  }
+  class AprobacionPorTarjeta {
+    termina en 0000 -> rechazo
+  }
+  interface IRepositorioDePagos
+  interface IRepositorioDeNotificaciones
+  class DominioException {
+    409
+  }
+  class "DatosInvalidos (400)\nRecursoInexistente (404)\nAccesoDenegado (403)" as Derivadas
+}
+
+package "Infraestructura" as Infraestructura {
+  class ProcesadorDePagos <<BackgroundService>> {
+    reencola Pendiente al arrancar
+    una Task por pago
+  }
+  class NotificadorDePagos <<BackgroundService>> {
+    cada 1 s si PAGOS_NOTIFICAR=true
+  }
+  class ReservasRemotas {
+    cliente gRPC Reservas (deadline 5 s)
+  }
+  class WebhookDelPrincipal {
+    POST firmado HMAC-SHA256
+    timeout 5 s, sin redirecciones
+  }
+  class MysqlRepositorioDePagos
+  class MysqlRepositorioDeNotificaciones
+}
+
+package "Contratos (compartido)" as Contratos {
+  class FirmaDeWebhook
+  class PoliticaDeUrlDeWebhook {
+    anti-SSRF
+  }
+}
+
+PagosController --> ServicioDePagos
+PagosController --> ServicioDeNotificaciones
+ReservasPagosController --> ServicioDePagos
+FiltroDeExcepciones ..> DominioException : traduce
+
+ServicioDePagos --> IRepositorioDePagos
+ServicioDePagos --> IReservasRemotas
+ServicioDePagos --> IReglaDeAprobacion
+ServicioDePagos --> PoliticaDeUrlDeWebhook
+ServicioDePagos --> ColaDePagos
+ServicioDePagos ..> Pago : crea
+
+ServicioDeNotificaciones --> IRepositorioDeNotificaciones
+ServicioDeNotificaciones --> IWebhookDelPrincipal
+ServicioDeNotificaciones --> ColaDeNotificaciones
+ServicioDeNotificaciones --> PoliticaDeReintentos
+
+Pago *-- Tarjeta
+Pago --> EstadoDePago
+Pago ..> IReglaDeAprobacion : Resolver
+IReglaDeAprobacion <|.. AprobacionPorTarjeta
+DominioException <|-- Derivadas
+
+ColaDePagos <-- ProcesadorDePagos
+ServicioDePagos <-- ProcesadorDePagos
+ServicioDeNotificaciones <-- NotificadorDePagos
+ColaDeNotificaciones <-- NotificadorDePagos
+IReservasRemotas <|.. ReservasRemotas
+IWebhookDelPrincipal <|.. WebhookDelPrincipal
+WebhookDelPrincipal --> FirmaDeWebhook
+IRepositorioDePagos <|.. MysqlRepositorioDePagos
+IRepositorioDeNotificaciones <|.. MysqlRepositorioDeNotificaciones
+@enduml
