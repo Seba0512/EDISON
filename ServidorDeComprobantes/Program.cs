@@ -50,7 +50,7 @@ static INotificadorDeComprobantes CrearNotificador(OpcionesDeWebhook? webhook, I
         return new SinNotificacion();
     }
 
-    if (!webhook.Destino.TieneListaBlanca)
+    if (!webhook.HayListaBlanca)
     {
         log.LogWarning("SC3 habilitado sin lista blanca de hosts: se acepta cualquier destino http/https");
     }

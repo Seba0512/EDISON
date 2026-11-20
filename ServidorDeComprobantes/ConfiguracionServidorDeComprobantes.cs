@@ -1,6 +1,6 @@
 using Common;
 using Contratos.Mensajeria;
-using ServidorDeComprobantes.Dominio;
+using Contratos.Webhooks;
 using ServidorDeComprobantes.Infraestructura;
 
 namespace ServidorDeComprobantes;
@@ -12,7 +12,7 @@ internal sealed class ConfiguracionServidorDeComprobantes
 {
     public const string VariableWebhookHabilitado = "COMPROBANTES_WEBHOOK_HABILITADO";
     public const string VariableWebhookUrl = "COMPROBANTES_WEBHOOK_URL";
-    public const string VariableHostsPermitidos = "COMPROBANTES_WEBHOOK_HOSTS_PERMITIDOS";
+    public const string VariableHostsPermitidos = PoliticaDeUrlDeWebhook.VariableHostsPermitidos;
 
     private const string DirectorioPorDefecto = "comprobantes-venta";
     private const int DemoraPorDefectoEnSegundos = 8;
@@ -49,14 +49,17 @@ internal sealed class ConfiguracionServidorDeComprobantes
 
     private static OpcionesDeWebhook LeerWebhook()
     {
-        DestinoDeWebhook destino = new(ConfiguracionDeLaAplicacion.Leer(VariableHostsPermitidos, string.Empty)
-            .Split(SeparadorDeHosts));
-        return new OpcionesDeWebhook(LeerUrlGlobal(destino), destino, EsperaEntreIntentosDelWebhook);
+        string[] hosts = ConfiguracionDeLaAplicacion.Leer(VariableHostsPermitidos, string.Empty)
+            .Split(SeparadorDeHosts);
+        PoliticaDeUrlDeWebhook politica = new(hosts);
+        bool hayListaBlanca = hosts.Any(host => !string.IsNullOrWhiteSpace(host));
+        return new OpcionesDeWebhook(
+            LeerUrlGlobal(politica), politica, hayListaBlanca, EsperaEntreIntentosDelWebhook);
     }
 
-    // La URL global la pone el operador: si no pasa la misma validación que la del usuario, se
-    // avisa al arrancar en lugar de descubrirlo con la primera venta.
-    private static Uri? LeerUrlGlobal(DestinoDeWebhook destino)
+    // La URL global la pone el operador: si no pasa la misma política compartida que la del usuario,
+    // se avisa al arrancar en lugar de descubrirlo con la primera venta.
+    private static Uri? LeerUrlGlobal(PoliticaDeUrlDeWebhook politica)
     {
         string url = ConfiguracionDeLaAplicacion.Leer(VariableWebhookUrl, string.Empty).Trim();
         if (url.Length == 0)
@@ -64,9 +67,8 @@ internal sealed class ConfiguracionServidorDeComprobantes
             return null;
         }
 
-        string? motivo = destino.Validar(url, out Uri? global);
-        return motivo is null
-            ? global
+        return politica.EsAdmisible(url, out string motivo)
+            ? new Uri(url)
             : throw new ConfiguracionInvalidaException($"La variable '{VariableWebhookUrl}' no sirve: {motivo}");
     }
 
