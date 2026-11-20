@@ -36,6 +36,10 @@ descargas/
 comprobantes/
 comprobantes-venta/
 
+# Ejecutables de Windows que arma publicar.ps1 (van al GitHub Release, no al repositorio)
+/publicado/
+/Edison-Obligatorio3-Release.zip
+
 # Docker: datos y configuración privada de cada entorno
 /datos/
 .env
