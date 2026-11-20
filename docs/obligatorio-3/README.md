@@ -11,6 +11,7 @@ sección `x`/`y` se fijan al unir.
 | `02-diseno-pagos-y-web.md` | 2. Diseño detallado: servidor de pagos, servidor web y cliente web | Juan | Listo para revisión |
 | `04-decisiones-servidor-principal.md` | 4. Decisiones: Kestrel embebido, precio congelado, pago en curso, idempotencia de la venta, *outbox*, *publisher confirms*, errores por tipo, canal administrativo | Andrés | Listo para revisión |
 | `04-decisiones-pagos-y-web.md` | 4. Decisiones: BFF, JWT *stateless*, 202 + `Channel`, regla de simulación, doble pago, webhook con reintentos, cola exclusiva de WEB, WebSocket | Juan | Listo para revisión |
+| `05-docker-y-multi-stage.md` | 5. Docker: medición single-stage contra multi-stage del servidor principal y escalado de comprobantes (SC2) | Sebastián | Mediciones listas; falta la descripción de los Dockerfiles y del compose |
 | `07-configuracion-pagos-web-postman.md` | 7. Configuración de pagos y web, y colección de Postman | Juan | Listo para revisión |
 | `08-supuestos.md` | 8. Supuestos (toda la solución) | Andrés | Listo para revisión |
 | `09-cambios-sobre-requerimientos-anteriores.md` | 9. Cambios sobre requerimientos anteriores | Andrés | Listo para revisión |
