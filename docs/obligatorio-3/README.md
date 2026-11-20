@@ -6,15 +6,23 @@ sección `x`/`y` se fijan al unir.
 
 | Archivo | Capítulo | Dueño | Estado |
 |---|---|---|---|
+| `00-portada.md` | 0. Portada, con el link al repositorio en la primera página | Andrés | Listo para revisión |
+| `02-diseno-servidor-principal.md` | 2. Diseño detallado: servidor principal (dominio, canales gRPC y webhook, persistencia, arranque y cierre, datos de prueba) | Andrés | Listo para revisión |
 | `02-diseno-pagos-y-web.md` | 2. Diseño detallado: servidor de pagos, servidor web y cliente web | Juan | Listo para revisión |
+| `04-decisiones-servidor-principal.md` | 4. Decisiones: Kestrel embebido, precio congelado, pago en curso, idempotencia de la venta, *outbox*, *publisher confirms*, errores por tipo, canal administrativo | Andrés | Listo para revisión |
 | `04-decisiones-pagos-y-web.md` | 4. Decisiones: BFF, JWT *stateless*, 202 + `Channel`, regla de simulación, doble pago, webhook con reintentos, cola exclusiva de WEB, WebSocket | Juan | Listo para revisión |
 | `07-configuracion-pagos-web-postman.md` | 7. Configuración de pagos y web, y colección de Postman | Juan | Listo para revisión |
+| `08-supuestos.md` | 8. Supuestos (toda la solución) | Andrés | Listo para revisión |
+| `09-cambios-sobre-requerimientos-anteriores.md` | 9. Cambios sobre requerimientos anteriores | Andrés | Listo para revisión |
 | `10-errores-conocidos-y-mejoras.md` | 10. Errores conocidos y mejoras (toda la solución) | Juan | Listo para revisión |
 
 Diagramas (fuente PlantUML e imagen exportada) en [`docs/uml/`](../uml/):
 
 | Diagrama | Archivo |
 |---|---|
+| Clases del servidor principal (lo que agrega el OB3) | `clases-servidor-principal.puml` / `.png` |
+| Estados de una reserva | `estados-reserva.puml` / `.png` |
+| Secuencia: del aviso de pago a la venta y sus eventos | `secuencia-venta.puml` / `.png` |
 | Clases del servidor de pagos | `clases-pagos.puml` / `.png` |
 | Clases del servidor web y del cliente web | `clases-web.puml` / `.png` |
 | Estados de un pago y de su notificación | `estados-pago.puml` / `.png` |
@@ -24,5 +32,5 @@ Diagramas (fuente PlantUML e imagen exportada) en [`docs/uml/`](../uml/):
 Para regenerar las imágenes con la imagen de Docker de PlantUML, desde `docs/uml`:
 
 ```powershell
-docker run --rm -v "${PWD}:/data" -w /data plantuml/plantuml:1.2024.7 -tpng -charset UTF-8 clases-pagos.puml clases-web.puml estados-pago.puml secuencia-pago.puml secuencia-catalogo-en-vivo.puml
+docker run --rm -v "${PWD}:/data" -w /data plantuml/plantuml:1.2024.7 -tpng -charset UTF-8 clases-servidor-principal.puml estados-reserva.puml secuencia-venta.puml clases-pagos.puml clases-web.puml estados-pago.puml secuencia-pago.puml secuencia-catalogo-en-vivo.puml
 ```
