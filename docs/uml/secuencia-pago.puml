@@ -1,0 +1,75 @@
+@startuml secuencia-pago
+title Registro, procesamiento y notificación de un pago (SGP1 a SGP4, CWP4)
+skinparam shadowing false
+skinparam defaultFontSize 11
+autonumber
+
+actor Comprador
+participant "Navegador\n(app.js)" as Nav
+participant "Servidor web\nPagosEndpoints" as Web
+participant "SGP\nPagosController" as Api
+participant "ServicioDePagos" as Servicio
+participant "ReservasRemotas\n(cliente gRPC)" as Remotas
+participant "Servidor principal" as SP
+database "MySQL\npagos" as Bd
+participant "ColaDePagos\n(Channel<Guid>)" as Cola
+participant "ProcesadorDePagos\n(BackgroundService)" as Procesador
+participant "NotificadorDePagos\n(BackgroundService)" as Notificador
+
+Comprador -> Nav : Pagar (tarjeta, URL opcional)
+Nav -> Web : POST /api/pagos\nAuthorization: Bearer <JWT>
+Web -> Web : valida el JWT
+Web -> Api : POST /api/pagos (mismo cuerpo y mismo Bearer)
+Api -> Api : valida el JWT; usuario = claim sub
+Api -> Servicio : RegistrarAsync(usuario, pedido)
+Servicio -> Servicio : Tarjeta.Crear (13 a 19 dígitos)\nPoliticaDeUrlDeWebhook (anti-SSRF)
+note right of Servicio : datos mal formados -> 400\nsin llamar a nadie
+Servicio -> Remotas : ReservarParaPagoAsync(idReserva, usuario, idPago nuevo)
+Remotas -> SP : gRPC Reservas.ReservarParaPago (deadline 5 s)
+alt reserva del usuario, Confirmada y sin pago en curso
+  SP --> Remotas : modelo, importe = precio congelado
+  Remotas --> Servicio : ReservaAPagar
+  Servicio -> Servicio : Pago.Registrar(...) -> Pendiente
+  Servicio -> Bd : INSERT pagos\n(UNIQUE reserva_vigente)
+  Servicio -> Cola : EncolarAsync(idPago)
+  Servicio --> Api : Pago
+  Api --> Web : 202 Accepted + Location: /api/pagos/{id}
+  Web --> Nav : 202 (código, cuerpo y Location tal cual)
+else NotFound / PermissionDenied / FailedPrecondition / Unavailable
+  SP --> Remotas : RpcException
+  Remotas --> Api : excepción de dominio
+  Api --> Web : ProblemDetails 404 / 403 / 409 / 503
+  Web --> Nav : mismo error
+end
+
+== En segundo plano ==
+Cola -> Procesador : await foreach (idPago)
+Procesador -> Procesador : Task propia: Task.Delay(PAGOS_DEMORA_SEGUNDOS)
+Procesador -> Servicio : ProcesarAsync(idPago)
+Servicio -> Servicio : pago.Resolver(AprobacionPorTarjeta)
+alt tarjeta termina en 0000
+  Servicio -> Bd : UPDATE estado = Rechazado\n(WHERE estado = Pendiente)
+  Servicio -> SP : gRPC Reservas.LiberarPago
+else cualquier otra tarjeta
+  Servicio -> Bd : TX: UPDATE estado = Acreditado\n+ INSERT notificaciones_pendientes
+end
+
+loop cada 1 s (si PAGOS_NOTIFICAR=true) o al pedir un reenvío
+  Notificador -> Bd : notificaciones vencidas
+  Notificador -> SP : POST /webhooks/pagos\nX-Edison-Firma: sha256=HMAC(cuerpo)
+  alt 2xx (nueva:true o nueva:false)
+    Notificador -> Bd : marca enviada
+  else 408 / 429 / 5xx / sin conexión
+    Notificador -> Bd : intentos+1, próximo envío en 2, 4, 8... 60 s
+  else 401 / 409
+    Notificador -> Bd : descarta (no reintenta) y loguea
+  end
+end
+
+loop mientras haya algún pago Pendiente (cada 3 s)
+  Nav -> Web : GET /api/pagos
+  Web -> Api : GET /api/pagos (mismo Bearer)
+  Api --> Web : pagos del usuario del token
+  Web --> Nav : estados actualizados
+end
+@enduml

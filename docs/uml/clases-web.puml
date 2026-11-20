@@ -1,0 +1,131 @@
+@startuml clases-web
+title Servidor web de ventas (BFF) y cliente web: clases principales por capa
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 11
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 50
+hide empty members
+
+package "wwwroot (navegador)" as Navegador {
+  class "index.html + app.js + estilos.css" as ClienteJs <<sin framework>> {
+    login / salir (token en sessionStorage)
+    catálogo con celda resaltada
+    mis reservas confirmadas + Pagar
+    mis pagos (refresco 3 s si hay Pendiente)
+    WebSocket con reconexión a los 2 s
+  }
+}
+
+package "Api (adaptadores de entrada)" as Api {
+  class SesionesEndpoints <<minimal API>> {
+    POST /api/sesiones
+    DELETE /api/sesiones/actual
+  }
+  class CatalogoEndpoints <<minimal API>> {
+    GET /api/modelos[?texto]
+    GET /api/modelos/{nombre}
+    GET /api/reservas[?estado]  (Bearer)
+  }
+  class PagosEndpoints <<minimal API>> {
+    POST /api/pagos   (Bearer, ≤ 16 KB)
+    GET /api/pagos
+    GET /api/pagos/{id}
+  }
+  class CatalogoWebSocket {
+    GET /ws/catalogo (upgrade)
+  }
+  class ClienteWeb {
+    archivos estáticos del mismo origen
+    Content-Security-Policy 'self'
+  }
+  class ManejadorDeErrores <<IExceptionHandler>> {
+    RpcException -> ProblemDetails (§6.3)
+    pagos caído -> 503
+  }
+}
+
+package "Aplicacion" as Aplicacion {
+  class EmisorDeTokens {
+    + Emitir(usuario) : SesionIniciada
+    JWT HS256, sub, iss, aud, exp
+  }
+  class OpcionesJwt
+  class CentralDeCatalogo {
+    - ConcurrentDictionary<Guid, ConexionWeb>
+    + AtenderAsync(WebSocket, token)
+    + DifundirAsync(json, token)
+  }
+  class ConexionWeb {
+    - WebSocket
+    - SemaphoreSlim(1,1) envio
+    + EnviarAsync(datos)
+    + EsperarCierreAsync()
+    + CerrarAsync()
+  }
+  class CambiosDelCatalogo <<static>> {
+    routing key -> mensaje del navegador
+    + IntentarTraducir(evento, out json) : bool
+  }
+  interface IPrincipalRemoto {
+    + AutenticarAsync(usuario, clave)
+    + ListarModelosAsync(texto)
+    + ObtenerModeloAsync(nombre)
+    + ListarReservasAsync(usuario, estado)
+  }
+  class ModeloDelCatalogo <<record>>
+  class ReservaDelUsuario <<record>>
+}
+
+package "Infraestructura" as Infraestructura {
+  class PrincipalRemoto {
+    clientes gRPC Autenticacion,
+    Catalogo y Reservas (deadline 5 s)
+  }
+  class PagosRemotos {
+    HttpClient hacia SGP
+    reenvía el mismo Bearer
+  }
+  class RespuestaDePagos <<record>> {
+    Estado, TipoDeContenido, Ubicacion, Cuerpo
+  }
+  class ConsumidorDeCatalogo <<BackgroundService>> {
+    cola exclusiva auto-delete
+    modelo.*  prefetch 50
+  }
+}
+
+package "Contratos (compartido)" as Contratos {
+  abstract class ConsumidorDeCola <<BackgroundService>> {
+    ack manual, dead-letter
+    reconexión a RabbitMQ
+  }
+  class Topologia {
+    + DeclararColaDeCatalogoAsync()
+  }
+}
+
+ClienteJs ..> SesionesEndpoints : REST/JSON
+ClienteJs ..> CatalogoEndpoints : REST/JSON
+ClienteJs ..> PagosEndpoints : REST/JSON + Bearer
+ClienteJs ..> CatalogoWebSocket : WebSocket
+
+SesionesEndpoints --> IPrincipalRemoto
+SesionesEndpoints --> EmisorDeTokens
+CatalogoEndpoints --> IPrincipalRemoto
+PagosEndpoints --> PagosRemotos
+CatalogoWebSocket --> CentralDeCatalogo
+EmisorDeTokens --> OpcionesJwt
+
+CentralDeCatalogo "1" *-- "0..*" ConexionWeb
+IPrincipalRemoto ..> ModeloDelCatalogo
+IPrincipalRemoto ..> ReservaDelUsuario
+IPrincipalRemoto <|.. PrincipalRemoto
+PagosRemotos ..> RespuestaDePagos
+
+ConsumidorDeCola <|-- ConsumidorDeCatalogo
+ConsumidorDeCatalogo ..> Topologia
+ConsumidorDeCatalogo ..> CambiosDelCatalogo
+ConsumidorDeCatalogo --> CentralDeCatalogo
+@enduml
