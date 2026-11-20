@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Common;
 using Contratos.Eventos;
+using Contratos.Webhooks;
 using Microsoft.Extensions.Logging.Abstractions;
 using ServidorDeComprobantes.Aplicacion;
 using ServidorDeComprobantes.Dominio;
@@ -12,15 +13,21 @@ using static ServidorDeComprobantes.Tests.Verificaciones;
 
 namespace ServidorDeComprobantes.Tests;
 
-// SC3 contra un endpoint HTTP local (sin internet): validación anti-SSRF, elección del destino,
-// reintentos acotados, timeout, redirecciones no seguidas y que un fallo nunca impida el comprobante.
+// SC3 contra un endpoint HTTP local (sin internet): validación anti-SSRF con la política compartida,
+// elección del destino, reintentos acotados, timeout, redirecciones no seguidas y que un fallo nunca
+// impida el comprobante.
 internal static class NotificadorWebhookTests
 {
     private static readonly TimeSpan TimeoutCorto = TimeSpan.FromMilliseconds(400);
 
     public static IEnumerable<Prueba> Casos()
     {
-        yield return new("W01 la validación exige http/https, URL absoluta, 500 caracteres y lista blanca", Validacion);
+        yield return new("W01a con lista blanca acepta el host y sus subdominios y rechaza parecidos o internos",
+            DestinoConListaBlanca);
+        yield return new("W01b sin lista blanca exige http/https, URL absoluta, hasta 500 caracteres y sin credenciales",
+            DestinoSinListaBlanca);
+        yield return new("W01c sin URL en la venta usa la global; si la de la venta es rechazada devuelve null",
+            DestinoConUrlGlobal);
         yield return new("W02 sin variables SC3 queda apagado; una URL global inválida no arranca", Configuracion);
         yield return new("W03 envía el aviso a la URL de la venta con el id y el resumen", UrlDeLaVenta);
         yield return new("W04 sin URL en la venta usa la global; sin ninguna no envía nada", UrlGlobal);
@@ -34,19 +41,48 @@ internal static class NotificadorWebhookTests
             ComprobanteIgual);
     }
 
-    private static Task Validacion()
+    private static Task DestinoConListaBlanca()
     {
-        DestinoDeWebhook libre = new(Array.Empty<string>());
-        DestinoDeWebhook acotado = new(new[] { " Discord.com ", "", "localhost" });
-        Exigir(libre.Validar("ftp://host/x", out _) is not null, "Esquema ftp rechazado");
-        Exigir(libre.Validar("/api/webhook", out _) is not null, "URL relativa rechazada");
-        Exigir(libre.Validar("http://host/" + new string('a', 500), out _) is not null, "Más de 500 rechazada");
-        Exigir(libre.Validar("http://usuario:clave@host/x", out _) is not null, "Con credenciales rechazada");
-        Exigir(libre.Validar("http://mysql:3306/", out Uri? cualquiera) is null && cualquiera is not null,
+        NotificadorWebhook notificador = Notificador(null, "discord.com");
+        string subdominio = "https://ptb.discord.com/api/webhooks/1";
+        string exacto = "https://discord.com/api/webhooks/1";
+        Exigir(notificador.ElegirDestino(Comprobante(Venta(subdominio))) == new Uri(subdominio),
+            "Subdominio del host permitido aceptado");
+        Exigir(notificador.ElegirDestino(Comprobante(Venta(exacto))) == new Uri(exacto),
+            "Host exacto de la lista aceptado");
+        Exigir(notificador.ElegirDestino(Comprobante(Venta("https://evildiscord.com/x"))) is null,
+            "Host parecido pero distinto rechazado");
+        Exigir(notificador.ElegirDestino(Comprobante(Venta("http://mysql:3306/"))) is null,
+            "Host interno fuera de la lista rechazado");
+        return Task.CompletedTask;
+    }
+
+    private static Task DestinoSinListaBlanca()
+    {
+        NotificadorWebhook notificador = Notificador(null);
+        string interno = "http://mysql:3306/";
+        Exigir(notificador.ElegirDestino(Comprobante(Venta(interno))) == new Uri(interno),
             "Sin lista blanca acepta cualquier host http");
-        Exigir(acotado.Validar("http://mysql:3306/", out _) is not null, "Host fuera de la lista rechazado");
-        Exigir(acotado.Validar("https://discord.com/api/webhooks/1", out _) is null,
-            "Host de la lista aceptado sin importar mayúsculas ni espacios");
+        Exigir(notificador.ElegirDestino(Comprobante(Venta("ftp://host/x"))) is null,
+            "Esquema ftp rechazado");
+        Exigir(notificador.ElegirDestino(Comprobante(Venta("/api/webhook"))) is null,
+            "URL relativa rechazada");
+        string demasiadoLarga = "http://host/" + new string('a', PoliticaDeUrlDeWebhook.LargoMaximo);
+        Exigir(notificador.ElegirDestino(Comprobante(Venta(demasiadoLarga))) is null,
+            "Más de 500 caracteres rechazada");
+        Exigir(notificador.ElegirDestino(Comprobante(Venta("http://usuario:clave@host/x"))) is null,
+            "Con credenciales rechazada");
+        return Task.CompletedTask;
+    }
+
+    private static Task DestinoConUrlGlobal()
+    {
+        Uri global = new("https://discord.com/api/webhooks/global");
+        NotificadorWebhook notificador = Notificador(global, "discord.com");
+        Exigir(notificador.ElegirDestino(Comprobante(Venta(null))) == global,
+            "Sin URL en la venta devuelve la global");
+        Exigir(notificador.ElegirDestino(Comprobante(Venta("https://evildiscord.com/x"))) is null,
+            "Con URL de venta rechazada devuelve null, no la global");
         return Task.CompletedTask;
     }
 
@@ -54,8 +90,11 @@ internal static class NotificadorWebhookTests
     {
         ConfiguracionServidorDeComprobantes apagado = ConVariables(null, null, null);
         Exigir(apagado.Webhook is null, "Apagado por defecto");
-        ConfiguracionServidorDeComprobantes prendido = ConVariables("true", "http://localhost:9/x", "localhost");
-        Exigir(prendido.Webhook?.UrlGlobal == new Uri("http://localhost:9/x"), "Lee la URL global");
+        ConfiguracionServidorDeComprobantes prendido = ConVariables("true", "https://ptb.discord.com/x", "discord.com");
+        Exigir(prendido.Webhook?.UrlGlobal == new Uri("https://ptb.discord.com/x"), "Lee la URL global");
+        Exigir(prendido.Webhook?.HayListaBlanca == true, "Reconoce que hay lista blanca");
+        ConfiguracionServidorDeComprobantes sinLista = ConVariables("true", "http://localhost:9/x", " , ");
+        Exigir(sinLista.Webhook?.HayListaBlanca == false, "Espacios y comas no forman lista blanca");
         ConfiguracionInvalidaException error = Excepcion<ConfiguracionInvalidaException>(() =>
             ConVariables("true", "http://otro-host/x", "localhost"));
         Exigir(error.Message.Contains(ConfiguracionServidorDeComprobantes.VariableWebhookUrl), "Nombra la variable");
@@ -164,7 +203,8 @@ internal static class NotificadorWebhookTests
 
     private static NotificadorWebhook Notificador(Uri? global, params string[] hosts)
         => new(NotificadorWebhook.CrearClienteHttp(TimeoutCorto),
-            new OpcionesDeWebhook(global, new DestinoDeWebhook(hosts), TimeSpan.FromMilliseconds(10)),
+            new OpcionesDeWebhook(global, new PoliticaDeUrlDeWebhook(hosts),
+                hosts.Any(host => !string.IsNullOrWhiteSpace(host)), TimeSpan.FromMilliseconds(10)),
             NullLogger<NotificadorWebhook>.Instance);
 
     private static ComprobanteDeVenta Comprobante(VentaRegistrada venta)

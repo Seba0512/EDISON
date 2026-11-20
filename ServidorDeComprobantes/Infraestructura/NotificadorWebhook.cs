@@ -1,13 +1,15 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using Contratos.Webhooks;
 using ServidorDeComprobantes.Aplicacion;
 using ServidorDeComprobantes.Dominio;
 
 namespace ServidorDeComprobantes.Infraestructura;
 
 // UrlGlobal ya viene validada al arrancar; la URL de cada venta se valida antes de cada envío.
-internal sealed record OpcionesDeWebhook(Uri? UrlGlobal, DestinoDeWebhook Destino, TimeSpan EsperaEntreIntentos);
+internal sealed record OpcionesDeWebhook(
+    Uri? UrlGlobal, PoliticaDeUrlDeWebhook Politica, bool HayListaBlanca, TimeSpan EsperaEntreIntentos);
 
 // SC3: POST JSON del aviso del comprobante a la URL de la venta o, si no trae, a la global (§8.4).
 // Cada intento tiene un tiempo máximo y no se siguen redirecciones (una 3xx podría llevar el POST a
@@ -72,18 +74,19 @@ internal sealed class NotificadorWebhook : INotificadorDeComprobantes
                         "el comprobante quedó generado", aviso.IdVenta, destino.Host, Intentos);
     }
 
-    // La URL de la venta manda sobre la global. Si la de la venta no pasa la validación no se usa
-    // la global en su lugar: el comprador pidió otro destino y no se le avisa a un tercero.
-    private Uri? ElegirDestino(ComprobanteDeVenta comprobante)
+    // La URL de la venta manda sobre la global. Si la de la venta no pasa la política compartida no
+    // se usa la global en su lugar: el comprador pidió otro destino y no se le avisa a un tercero.
+    // Internal para probar la elección del destino sin envíos HTTP.
+    internal Uri? ElegirDestino(ComprobanteDeVenta comprobante)
     {
         if (comprobante.UrlWebhook is not { } url)
             return _opciones.UrlGlobal;
 
-        string? motivo = _opciones.Destino.Validar(url, out Uri? destino);
-        if (motivo is not null)
-            _log.LogWarning("Se descarta el webhook de la venta {IdVenta}: {Motivo}", comprobante.IdVenta, motivo);
+        if (_opciones.Politica.EsAdmisible(url, out string motivo))
+            return new Uri(url);
 
-        return destino;
+        _log.LogWarning("Se descarta el webhook de la venta {IdVenta}: {Motivo}", comprobante.IdVenta, motivo);
+        return null;
     }
 
     // El cuerpo se serializa una vez y viaja con Content-Length: algunos receptores de webhooks no
