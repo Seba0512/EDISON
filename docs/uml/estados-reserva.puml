@@ -1,0 +1,29 @@
+@startuml estados-reserva
+title Estados de una reserva en el servidor principal (SP1)
+skinparam shadowing false
+skinparam defaultFontSize 11
+
+state "Pendiente" as Pendiente : PrecioReservado = precio del modelo\nal momento de pedirla
+state "Confirmada" as Confirmada {
+  state "Sin pago" as SinPago : se puede cancelar o pagar
+  state "Con pago en curso" as ConPago : IdPagoEnCurso = id del pago\nno se puede cancelar\nni pagar con otro pago
+
+  [*] --> SinPago
+  SinPago --> ConPago : gRPC ReservarParaPago\n(dueño de la reserva)
+  ConPago --> SinPago : gRPC LiberarPago\n(pago rechazado)
+  ConPago --> ConPago : mismo idPago repetido\n(idempotente)
+}
+state "Rechazada" as Rechazada : sin unidades disponibles
+state "Cancelada" as Cancelada : conserva su comprobante\nsi llegó a aprobarse
+state "Vendida" as Vendida : final; sigue ocupando stock
+
+[*] --> Pendiente : CMD reservar (TCP)
+Pendiente --> Confirmada : vence PLAZO_RESERVA_SEGUNDOS\ny hay stock
+Pendiente --> Rechazada : vence el plazo\ny no hay stock
+Pendiente --> Cancelada : CMD cancelar (TCP)
+SinPago --> Cancelada : CMD cancelar (TCP)
+ConPago --> Vendida : webhook pago.acreditado\n(mismo idPago e importe\nigual al PrecioReservado)
+Rechazada --> [*]
+Cancelada --> [*]
+Vendida --> [*]
+@enduml

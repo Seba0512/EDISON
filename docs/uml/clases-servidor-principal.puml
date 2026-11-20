@@ -1,0 +1,171 @@
+@startuml clases-servidor-principal
+title Servidor principal (SP): lo que agrega el Obligatorio 3, por capa
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 11
+skinparam packageStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 45
+hide empty members
+
+package "Canales de entrada" as Canales {
+  class ServidorTcp {
+    protocolo propio del OB1/OB2
+    (sin cambios)
+  }
+  class ServidorHttp {
+    Kestrel embebido
+    5001: gRPC (solo HTTP/2)
+    5002: webhook (HTTP/1.1)
+  }
+  class "AutenticacionGrpc\nCatalogoGrpc\nReservasGrpc" as ServiciosGrpc <<gRPC>>
+  class AdministracionGrpc <<gRPC>> {
+    + CambiarPrecio(CambioDePrecio)
+  }
+  class InterceptorDeErrores <<Interceptor>> {
+    excepción de dominio -> StatusCode
+  }
+  class InterceptorDeAdministracion <<Interceptor>> {
+    exige x-admin-token
+  }
+  class WebhookDePagos <<endpoint>> {
+    POST /webhooks/pagos
+    HMAC sobre el cuerpo crudo
+  }
+}
+
+package "Dominio.Servicios (casos de uso)" as Servicios {
+  class CandadoGlobal {
+    SemaphoreSlim(1, 1)
+    + TomarAsync()
+    + Liberar()
+  }
+  class ServicioDeReservas {
+    + SolicitarReservaAsync(modelo, usuario)
+    + CancelarReservaAsync(id, usuario)
+    + ReservarParaPagoAsync(id, usuario, idPago)
+    + LiberarPagoAsync(id, idPago)
+  }
+  class ServicioDeVentas {
+    + RegistrarVentaAsync(PagoAcreditado) : ResultadoDeVenta
+  }
+  class ServicioDeModelos {
+    + ListarCatalogoAsync(texto)
+    + CambiarPrecioAdministrativoAsync(modelo, precio)
+  }
+  class ServicioDeUsuarios {
+    + IniciarSesionAsync(usuario, clave)
+  }
+}
+
+package "Dominio.Entidades" as Entidades {
+  class Reserva {
+    + Id, NombreSolicitante, NombreModelo
+    + Estado : EstadoDeReserva
+    + PrecioReservado : decimal
+    + IdPagoEnCurso : Guid?
+    ~ Confirmar()
+    ~ Rechazar()
+    ~ Cancelar()
+    ~ ReservarParaPago(idPago, usuario)
+    ~ LiberarPago(idPago)
+    ~ RegistrarVenta(idPago)
+  }
+  enum EstadoDeReserva {
+    Pendiente
+    Confirmada
+    Rechazada
+    Cancelada
+    Vendida
+  }
+  class Venta {
+    + Id, IdReserva, IdPago
+    + Comprador, NombreModelo
+    + Importe, Fecha
+    ~ Venta(reserva, idPago, importe, fecha)
+  }
+  class VehiculoModelo {
+    + Stock
+    + TomarLectura(confirmadas)
+    + CambiarPrecioAdministrativo(precio)
+  }
+}
+
+package "Dominio.Eventos" as Eventos {
+  class FabricaDeEventos <<static>> {
+    + ReservaConfirmada(reserva)
+    + ReservaCancelada(reserva, estabaConfirmada)
+    + VentaRegistrada(venta, descripcion, url)
+    + ModeloActualizado(modelo, confirmadas)
+    + ModeloEliminado(modelo)
+  }
+  class EventoDeIntegracion <<record>> {
+    Id, Ruta, Cuerpo, CreadoUtc
+  }
+}
+
+package "Dominio.Repositorios (puertos)" as Puertos {
+  interface IRepositorioDeReservas
+  interface IRepositorioDeVentas {
+    + BuscarPorPagoAsync(idPago) : Venta?
+    + RegistrarAsync(venta, reserva, actividad, eventos) : bool
+  }
+  interface IRepositorioDeModelos
+}
+
+package "Persistencia y mensajería" as Infra {
+  class "MysqlRepositorioDeReservas\nMysqlRepositorioDeModelos" as MysqlRepos
+  class MysqlRepositorioDeVentas {
+    UNIQUE(id_pago), UNIQUE(id_reserva)
+    venta + reserva + actividad + evento
+    en una transacción
+  }
+  class MysqlEventosSalientes {
+    tabla eventos_salientes (outbox)
+    + InsertarAsync(conexion, transaccion, eventos)
+    + ListarPendientesAsync(maximo)
+    + MarcarPublicadoAsync(id)
+  }
+  class PublicadorDeEventos <<BackgroundService>> {
+    publisher confirms + mandatory
+  }
+}
+
+ServidorHttp *-- ServiciosGrpc
+ServidorHttp *-- AdministracionGrpc
+ServidorHttp *-- WebhookDePagos
+ServiciosGrpc ..> InterceptorDeErrores
+AdministracionGrpc ..> InterceptorDeAdministracion
+
+ServidorTcp ..> ServicioDeReservas
+ServiciosGrpc --> ServicioDeUsuarios
+ServiciosGrpc --> ServicioDeModelos
+ServiciosGrpc --> ServicioDeReservas
+AdministracionGrpc --> ServicioDeModelos
+WebhookDePagos --> ServicioDeVentas
+
+ServicioDeReservas --> CandadoGlobal
+ServicioDeVentas --> CandadoGlobal
+ServicioDeModelos --> CandadoGlobal
+ServicioDeReservas --> IRepositorioDeReservas
+ServicioDeVentas --> IRepositorioDeVentas
+ServicioDeVentas --> IRepositorioDeReservas
+ServicioDeModelos --> IRepositorioDeModelos
+ServicioDeVentas ..> Venta : crea
+ServicioDeVentas ..> FabricaDeEventos
+ServicioDeReservas ..> FabricaDeEventos
+ServicioDeModelos ..> FabricaDeEventos
+FabricaDeEventos ..> EventoDeIntegracion : crea
+
+Reserva --> EstadoDeReserva
+Venta ..> Reserva : toma comprador,\nmodelo y precio
+Reserva ..> VehiculoModelo : congela el precio\nal crearse
+
+IRepositorioDeReservas <|.. MysqlRepos
+IRepositorioDeModelos <|.. MysqlRepos
+IRepositorioDeVentas <|.. MysqlRepositorioDeVentas
+MysqlRepos ..> MysqlEventosSalientes : misma transacción
+MysqlRepositorioDeVentas ..> MysqlEventosSalientes : misma transacción
+PublicadorDeEventos --> MysqlEventosSalientes
+ServidorHttp o-- PublicadorDeEventos : servicio del host
+@enduml

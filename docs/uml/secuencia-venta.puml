@@ -1,0 +1,50 @@
+@startuml secuencia-venta
+title Del aviso de pago acreditado a la venta y sus eventos (SP1, SP2, SP3)
+skinparam shadowing false
+skinparam defaultFontSize 11
+skinparam sequenceMessageAlign center
+
+participant "Servidor de pagos\n(NotificadorDePagos)" as SGP
+participant "WebhookDePagos" as Webhook
+participant "ServicioDeVentas" as Ventas
+participant "MysqlRepositorioDeVentas" as Repo
+database "MySQL edison" as Base
+participant "PublicadorDeEventos" as Publicador
+queue "RabbitMQ\nedison.eventos" as Rabbit
+
+SGP -> Webhook : POST /webhooks/pagos\nX-Edison-Firma: sha256=...
+Webhook -> Webhook : verifica HMAC-SHA256\nsobre el cuerpo crudo
+alt firma inválida
+  Webhook --> SGP : 401 (no se interpreta el cuerpo)
+else firma válida
+  Webhook -> Ventas : RegistrarVentaAsync(PagoAcreditado)
+  Ventas -> Ventas : toma el CandadoGlobal
+  Ventas -> Repo : BuscarPorPagoAsync(idPago)
+  alt el pago ya generó una venta
+    Repo --> Ventas : venta existente
+    Ventas --> Webhook : ResultadoDeVenta(nueva: false)
+  else pago nuevo
+    Ventas -> Ventas : valida dueño e importe\nnew Venta(...)\nreserva.RegistrarVenta(idPago)
+    Ventas -> Repo : RegistrarAsync(venta, reserva,\nactividad, evento venta.registrada)
+    Repo -> Base : BEGIN
+    Repo -> Base : INSERT ventas\n(UNIQUE id_pago, UNIQUE id_reserva)
+    Repo -> Base : UPDATE reservas -> Vendida\n(solo si Confirmada con ese pago)
+    Repo -> Base : INSERT actividades
+    Repo -> Base : INSERT eventos_salientes
+    Repo -> Base : COMMIT
+    Repo --> Ventas : true
+    Ventas --> Webhook : ResultadoDeVenta(nueva: true)
+  end
+  Webhook --> SGP : 200 { idVenta, nueva }
+end
+
+... a lo sumo 500 ms después ...
+Publicador -> Base : SELECT eventos sin publicar\n(los más viejos primero)
+Publicador -> Rabbit : BasicPublish(venta.registrada)\npersistente, mandatory, MessageId = id del evento
+Rabbit --> Publicador : confirmación (publisher confirm)
+Publicador -> Base : UPDATE eventos_salientes\nSET publicado = ahora
+note over Rabbit
+  venta.registrada llega a las colas
+  estadisticas.eventos y comprobantes.ventas
+end note
+@enduml
