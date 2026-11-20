@@ -1,5 +1,11 @@
 name: edison
 
+x-rabbit-env: &rabbit-env
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PUERTO: "5672"
+  RABBITMQ_USUARIO: ${RABBITMQ_USUARIO:?Definir RABBITMQ_USUARIO}
+  RABBITMQ_CLAVE: ${RABBITMQ_CLAVE:?Definir RABBITMQ_CLAVE}
+
 services:
   mysql:
     image: mysql:8.4
@@ -95,6 +101,95 @@ services:
       - ${EDISON_DATOS:-./datos}/comprobantes:/app/comprobantes
     stop_grace_period: 20s
 
+  pagos:
+    build:
+      context: .
+      dockerfile: ServidorDePagos/Dockerfile
+    environment:
+      ASPNETCORE_HTTP_PORTS: "8080"
+      MYSQL_CADENA_CONEXION: "Server=mysql;Port=3306;Database=pagos;User=edison;Password=${MYSQL_PASSWORD:?Definir MYSQL_PASSWORD};CharSet=utf8mb4"
+      PRINCIPAL_GRPC_URL: http://servidor:5001
+      PRINCIPAL_WEBHOOK_URL: http://servidor:5002/webhooks/pagos
+      WEBHOOK_SECRETO: ${WEBHOOK_SECRETO:?Definir WEBHOOK_SECRETO}
+      JWT_CLAVE: ${JWT_CLAVE:?Definir JWT_CLAVE}
+      JWT_EMISOR: ${JWT_EMISOR:-edison}
+      JWT_AUDIENCIA: ${JWT_AUDIENCIA:-edison-web}
+      PAGOS_NOTIFICAR: ${PAGOS_NOTIFICAR:-true}
+      PAGOS_DEMORA_SEGUNDOS: ${PAGOS_DEMORA_SEGUNDOS:-5}
+      # Misma lista blanca que comprobantes: SGP y SC validan urlWebhook con la misma política anti-SSRF.
+      COMPROBANTES_WEBHOOK_HOSTS_PERMITIDOS: ${COMPROBANTES_WEBHOOK_HOSTS_PERMITIDOS:-}
+      TZ: America/Montevideo
+    depends_on:
+      mysql:
+        condition: service_healthy
+      servidor:
+        condition: service_started
+    ports:
+      - "${PAGOS_PUERTO_HOST:-8082}:8080"
+    stop_grace_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: ServidorWebDeVentas/Dockerfile
+    environment:
+      <<: *rabbit-env
+      ASPNETCORE_HTTP_PORTS: "8080"
+      PRINCIPAL_GRPC_URL: http://servidor:5001
+      PAGOS_URL: http://pagos:8080
+      JWT_CLAVE: ${JWT_CLAVE:?Definir JWT_CLAVE}
+      JWT_EMISOR: ${JWT_EMISOR:-edison}
+      JWT_AUDIENCIA: ${JWT_AUDIENCIA:-edison-web}
+      JWT_MINUTOS: ${JWT_MINUTOS:-60}
+      TZ: America/Montevideo
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      servidor:
+        condition: service_started
+    ports:
+      - "${WEB_PUERTO_HOST:-8081}:8080"
+    stop_grace_period: 20s
+
+  estadisticas:
+    build:
+      context: .
+      dockerfile: ServidorDeEstadisticas/Dockerfile
+    environment:
+      <<: *rabbit-env
+      ASPNETCORE_HTTP_PORTS: "5003"
+      MYSQL_CADENA_CONEXION: "Server=mysql;Port=3306;Database=estadisticas;User=edison;Password=${MYSQL_PASSWORD:?Definir MYSQL_PASSWORD};CharSet=utf8mb4"
+      TZ: America/Montevideo
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "${ESTADISTICAS_PUERTO_HOST:-5003}:5003"
+    stop_grace_period: 20s
+
+  comprobantes:
+    build:
+      context: .
+      dockerfile: ServidorDeComprobantes/Dockerfile
+    # Sin container_name ni ports: permite escalar con --scale comprobantes=N sin choques (SC2).
+    environment:
+      <<: *rabbit-env
+      COMPROBANTES_DEMORA_SEGUNDOS: ${COMPROBANTES_DEMORA_SEGUNDOS:-8}
+      # SC3 opcional y apagado por defecto para no depender de servicios externos.
+      COMPROBANTES_WEBHOOK_HABILITADO: ${COMPROBANTES_WEBHOOK_HABILITADO:-false}
+      COMPROBANTES_WEBHOOK_URL: ${COMPROBANTES_WEBHOOK_URL:-}
+      COMPROBANTES_WEBHOOK_HOSTS_PERMITIDOS: ${COMPROBANTES_WEBHOOK_HOSTS_PERMITIDOS:-}
+      DIRECTORIO_COMPROBANTES_VENTA: /app/comprobantes-venta
+      TZ: America/Montevideo
+    volumes:
+      - ${EDISON_DATOS:-./datos}/comprobantes-venta:/app/comprobantes-venta
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    stop_grace_period: 20s
+
   cliente:
     build:
       context: .
@@ -110,6 +205,24 @@ services:
     stdin_open: true
     tty: true
     depends_on:
+      servidor:
+        condition: service_started
+
+  cliente-admin:
+    build:
+      context: .
+      dockerfile: ClienteAdministrativo/Dockerfile
+    profiles: [cliente]
+    environment:
+      ESTADISTICAS_URL: http://estadisticas:5003
+      PRINCIPAL_GRPC_URL: http://servidor:5001
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      TZ: America/Montevideo
+    stdin_open: true
+    tty: true
+    depends_on:
+      estadisticas:
+        condition: service_started
       servidor:
         condition: service_started
 
