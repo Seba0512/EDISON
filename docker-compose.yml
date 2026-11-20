@@ -116,7 +116,8 @@ services:
       JWT_AUDIENCIA: ${JWT_AUDIENCIA:-edison-web}
       PAGOS_NOTIFICAR: ${PAGOS_NOTIFICAR:-true}
       PAGOS_DEMORA_SEGUNDOS: ${PAGOS_DEMORA_SEGUNDOS:-5}
-      # Misma lista blanca que comprobantes: SGP y SC validan urlWebhook con la misma política anti-SSRF.
+      # Misma lista blanca que comprobantes: SGP y SC validan urlWebhook con la misma
+      # política anti-SSRF.
       COMPROBANTES_WEBHOOK_HOSTS_PERMITIDOS: ${COMPROBANTES_WEBHOOK_HOSTS_PERMITIDOS:-}
       TZ: America/Montevideo
     depends_on:
