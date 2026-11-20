@@ -16,7 +16,7 @@ internal static class CanalesGrpcTests
     {
         yield return new("G01 reservar para pago guarda el pago en curso y bloquea la cancelación", ReservarParaPago);
         yield return new("G02 liberar el pago vuelve a permitir cancelar y no escribe si no cambia", LiberarPago);
-        yield return new("G03 el catálogo gRPC incluye agotados y la búsqueda TCP no", CatalogoConAgotados);
+        yield return new("G03 el catálogo gRPC incluye agotados, la búsqueda TCP no y un modelo inexistente es NotFound", CatalogoConAgotados);
         yield return new("G04 los errores del dominio llegan con su código gRPC", CodigosDeError);
         yield return new("G05 los argumentos inválidos se rechazan antes del dominio", ArgumentosInvalidos);
         yield return new("G06 autenticar reusa el login y deja el inicio en el historial", Autenticar);
@@ -77,6 +77,12 @@ internal static class CanalesGrpcTests
         Exigir(disponible.Precio == 100 && disponible.StockTotal == 3 && disponible.Disponibles == 2
             && disponible.FechaEntrega.ToDateTime() == DateTime.SpecifyKind(DateTime.Today.AddDays(10), DateTimeKind.Utc),
             "El modelo viaja con precio, stock, disponibles y fecha de entrega");
+
+        // §8.1: GET /api/modelos/{nombre} de un modelo que no existe es 404, no 409.
+        RpcException inexistente = (RpcException)await Pruebas.Excepcion<RpcException>(() => Interceptar(
+            () => grpc.ObtenerModelo(new NombreDeModelo { Nombre = "No existe" }, new ContextoGrpcDePrueba())));
+        Exigir(inexistente.StatusCode == StatusCode.NotFound, $"Un modelo inexistente es NotFound y fue {inexistente.StatusCode}");
+        await Pruebas.Excepcion<DominioException>(() => servicio.ConsultarLecturaAsync("No existe"));
     }
 
     private static async Task CodigosDeError()
