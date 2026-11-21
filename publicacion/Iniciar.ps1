@@ -100,14 +100,34 @@ function Wait-Contenedor([string]$Nombre, [string]$Chequeo, [string]$Descripcion
 }
 
 # Los secretos van en un archivo temporal (--env-file) y no en la linea de comandos.
+# El motivo es la primera linea de error (stderr); docker run puede escribir antes el id del contenedor.
+function Get-MotivoDocker($Salida) {
+    $errores = @($Salida | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+    if ($errores.Count -gt 0) { $Salida = $errores }
+    $lineas = @($Salida | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and $_ -notlike 'Run *--help*' })
+    if ($lineas.Count -eq 0) { return 'sin detalle' }
+    return $lineas[0]
+}
+
+# Un puerto ocupado por otro programa es el error más probable en una máquina ajena.
+$ayudaPuertos = 'Si un puerto esta ocupado por otro programa, cambie MYSQL_PUERTO, RABBITMQ_PUERTO o RABBITMQ_PANEL_PUERTO en edison.env y vuelva a ejecutar.'
+
 function Start-Contenedor([string]$Nombre, [hashtable]$Variables, [string[]]$Argumentos) {
     $ErrorActionPreference = 'Continue'
     $existente = & docker ps -a --filter "name=^$Nombre$" --format '{{.Status}}' 2> $null
     if ($LASTEXITCODE -ne 0) { throw 'Docker no responde. Inicie Docker Desktop y vuelva a intentar.' }
+    # Un contenedor que quedo en Created nunca llego a arrancar (por ejemplo, por un puerto ocupado):
+    # se descarta y se vuelve a crear, asi toma los puertos actuales de edison.env.
+    if ($existente -like 'Created*') {
+        & docker rm -f $Nombre *> $null
+        $existente = $null
+    }
     if ($existente) {
         if ($existente -notlike 'Up*') {
-            & docker start $Nombre | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "No se pudo iniciar el contenedor $Nombre." }
+            $salida = & docker start $Nombre 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "No se pudo iniciar el contenedor ${Nombre}: $(Get-MotivoDocker $salida). $ayudaPuertos Si cambio un puerto, borre antes el contenedor: docker rm -f $Nombre"
+            }
         }
         Write-Output "Contenedor $Nombre iniciado."
         return
@@ -115,8 +135,13 @@ function Start-Contenedor([string]$Nombre, [hashtable]$Variables, [string[]]$Arg
     $archivo = [IO.Path]::GetTempFileName()
     try {
         [IO.File]::WriteAllLines($archivo, [string[]]($Variables.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }))
-        & docker run -d --name $Nombre --env-file $archivo @Argumentos | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "No se pudo crear el contenedor $Nombre." }
+        $salida = & docker run -d --name $Nombre --env-file $archivo @Argumentos 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            # Docker deja el contenedor creado aunque no haya podido publicar el puerto: se borra para
+            # que el proximo intento lo cree de nuevo con la configuracion corregida.
+            & docker rm -f $Nombre *> $null
+            throw "No se pudo crear el contenedor ${Nombre}: $(Get-MotivoDocker $salida). $ayudaPuertos"
+        }
     }
     finally {
         Remove-Item -LiteralPath $archivo -Force -ErrorAction SilentlyContinue
