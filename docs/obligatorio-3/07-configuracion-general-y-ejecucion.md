@@ -140,11 +140,23 @@ secretos en la consola de quien ejecutó el script. Funciona en Windows PowerShe
 laboratorios. Como usa los mismos puertos que Compose, hay que detener el compose antes
 (`docker compose stop`).
 
-### Prueba realizada (20/11/2026)
+### Pruebas realizadas
 
-El zip se descomprimió en otra carpeta y se ejecutó con Windows PowerShell 5.1, con MySQL en el
-puerto 3307 en lugar del 3306 (cambiado en `edison.env`). La infraestructura arrancó desde cero en
-24 s y, la segunda vez, reutilizó los contenedores en 3 s. Con los datos de prueba cargados, los
-cinco servidores escucharon en sus puertos. Un pago desde la web se acreditó por el precio congelado
-de la reserva y generó su comprobante de venta. El cliente de consola mostró la reserva `Vendida` y
-el cliente administrativo vio las ventas y cambió un precio por gRPC.
+**20/11/2026, en la máquina de desarrollo.** El zip se descomprimió en otra carpeta y se ejecutó
+con Windows PowerShell 5.1, con MySQL en el puerto 3307 en lugar del 3306 (cambiado en
+`edison.env`). La infraestructura arrancó desde cero en 24 s y, la segunda vez, reutilizó los
+contenedores en 3 s. Con los datos de prueba cargados, los cinco servidores escucharon en sus
+puertos. Un pago desde la web se acreditó por el precio congelado de la reserva y generó su
+comprobante de venta. El cliente de consola mostró la reserva `Vendida` y el cliente administrativo
+vio las ventas y cambió un precio por gRPC. Se repitió simulando una máquina recién instalada: ruta
+con espacios, archivos marcados como descargados, política de ejecución `Restricted` y el .NET
+instalado fuera del `PATH`. Cada servidor cargó el runtime desde su propia carpeta del zip. Esa
+prueba encontró que un puerto ocupado dejaba un contenedor a medio crear; se corrigió antes de
+armar el zip final.
+
+**21/11/2026, en otra PC.** Se probó el zip en una computadora sin .NET ni las herramientas del
+proyecto: solo se instaló Docker Desktop y se siguieron los pasos de `LEEME.md`. Funcionó todo el
+recorrido: la infraestructura y los datos de prueba, los cinco servidores, el ingreso al cliente web,
+el pago de una reserva confirmada hasta quedar acreditado, la reserva `Vendida` en el cliente de
+consola, las estadísticas y el cambio de precio desde el cliente administrativo (visto en vivo en la
+web), y el comprobante de venta generado.
