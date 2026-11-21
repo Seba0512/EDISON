@@ -70,6 +70,15 @@ Para abrir una aplicación sola: `.\Iniciar.ps1 <Carpeta>`, por ejemplo
 Cada aplicación usa su carpeta como directorio de trabajo: ahí quedan las imágenes y los
 comprobantes del servidor principal, los comprobantes de venta y las descargas del cliente.
 
+## Si algo falla
+
+| Síntoma | Qué hacer |
+|---|---|
+| "la ejecución de scripts está deshabilitada" o "no está firmado digitalmente" | Faltan los dos comandos de "Antes de empezar" en esa consola |
+| "Docker no responde" | Abrir Docker Desktop y esperar a que diga que está corriendo |
+| "port is already allocated" al crear un contenedor | Otro programa usa ese puerto (por ejemplo, otro MySQL en el 3306). Cambiar `MYSQL_PUERTO`, `RABBITMQ_PUERTO` o `RABBITMQ_PANEL_PUERTO` en `edison.env` y volver a ejecutar `.\Iniciar.ps1 Infraestructura` |
+| Un servidor se cierra apenas abre | Otro programa usa su puerto (8080, 5001, 5002, 8081, 8082 o 5003); con el `docker compose` del repositorio levantado pasa siempre. Detener ese programa, o cambiar el puerto en `edison.env` junto con las URLs de las otras aplicaciones que apuntan a él |
+
 ## Detener
 
 - Las aplicaciones se cierran desde su ventana: el servidor principal escribiendo `salir` (o con
