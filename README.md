@@ -23,6 +23,7 @@ webhooks y WebSocket.
 | `db/` | Esquema de las tres bases, migraciones y datos de prueba |
 | `postman/` | Colección y environment de Postman |
 | `docs/` | Documentación, diagramas y especificación del protocolo |
+| `publicar.ps1`, `publicacion/` | Arman el zip con los ejecutables de Windows del release, su configuración y su guía |
 
 ## Servicios y puertos
 
@@ -41,7 +42,8 @@ webhooks y WebSocket.
 
 - Docker Desktop iniciado, con contenedores Linux.
 - PowerShell para los comandos de esta guía, ejecutados desde la raíz del repositorio.
-- SDK .NET 8.0 solo para ejecutar fuera de Docker o correr las pruebas.
+- SDK .NET 8.0 solo para compilar, correr las pruebas o ejecutar con `dotnet run`. Los ejecutables
+  del release no lo necesitan.
 
 Todo funciona sin internet una vez descargadas las imágenes de Docker.
 
@@ -321,22 +323,51 @@ Para ejecutar solamente las de progreso de comprobantes del servidor principal, 
 
 ## Ejecutables del release
 
-El zip `Edison-Obligatorio2-Release.zip` del release es un extra: trae Servidor y Cliente
-compilados para Windows x64, autocontenidos, junto con la carpeta `db` y este README. No
-requiere .NET instalado, solo Docker Desktop para la base de datos. Las secciones de esta guía
-que usan Compose o los Dockerfile requieren el código fuente, disponible en el adjunto
-"Source code" del mismo release.
+El release de GitHub trae el zip `Edison-Obligatorio3-Release.zip` con los siete módulos
+compilados en Release para Windows x64: servidor principal, cliente de consola, servidor de pagos,
+servidor web de ventas (con el cliente web), servidor de estadísticas, servidor de comprobantes y
+cliente administrativo. Son **autocontenidos**: no requieren .NET instalado, solo Docker Desktop
+para MySQL y RabbitMQ. Las secciones de esta guía que usan Compose o los Dockerfile requieren el
+código fuente, disponible en el adjunto "Source code" del mismo release.
 
-Desde la carpeta donde se descomprimió el zip:
+Además de una carpeta por módulo, el zip trae:
 
-1. Levanta MySQL con el comando `docker run` de la sección "Ejecutar el servidor principal desde
-   Rider o con .NET". Usa el `db\init.sql` incluido.
-2. Inicia el servidor con `.\Servidor\Servidor.exe`. Escucha en el puerto 8080 y crea las
-   carpetas `imagenes` y `comprobantes` donde se ejecuta.
-3. En otra terminal, inicia el cliente con `.\Cliente\Cliente.exe`. Las variables
-   `SERVIDOR_HOST` y `SERVIDOR_PUERTO` funcionan como en "Cliente de consola fuera de Docker".
+| Archivo | Para qué |
+|---|---|
+| `edison.env` | La configuración de todos los módulos, con valores para correr todo en una sola máquina. `CLAVE=valor` vale para todos y `Modulo.CLAVE=valor` solo para ese |
+| `Iniciar.ps1` | Levanta MySQL y RabbitMQ en Docker, y abre cada módulo con su configuración |
+| `LEEME.md` | Los pasos completos y qué hacer si algo falla |
+| `db/` | Los scripts de las tres bases y los datos de prueba |
 
-El cierre del servidor se explica en "Cerrar la aplicación".
+Desde la carpeta donde se descomprimió el zip, en PowerShell:
+
+```powershell
+Get-ChildItem -Recurse | Unblock-File
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\Iniciar.ps1 Infraestructura
+.\db\Cargar-Datos-De-Prueba.ps1 -Contenedor edison-release-mysql
+.\Iniciar.ps1 Servidores
+.\Iniciar.ps1 Cliente
+.\Iniciar.ps1 ClienteAdministrativo
+```
+
+Los dos primeros comandos son necesarios porque Windows bloquea los scripts descargados. La carga
+de los datos de prueba es opcional. Cada módulo se abre en su propia ventana y el cliente web queda
+en <http://localhost:8081>. Usa los mismos puertos que Compose: si los contenedores de esta guía
+están levantados, detenlos antes con `docker compose stop`. Si otro programa ya usa un puerto (por
+ejemplo, un MySQL en el 3306), cámbialo en `edison.env`.
+
+Para armar el zip desde el código, en la raíz del repositorio:
+
+```powershell
+.\publicar.ps1
+```
+
+Deja la carpeta en `publicado/` y el zip en la raíz; ninguno de los dos se versiona. Con
+`-DependienteDelFramework` arma ejecutables más chicos que requieren el runtime de ASP.NET Core 8.
+
+El cierre del servidor se explica en "Cerrar la aplicación". Los demás servidores se cierran con
+Ctrl+C en su ventana.
 
 ## Documentación
 
