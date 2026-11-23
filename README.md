@@ -371,7 +371,6 @@ Ctrl+C en su ventana.
 
 ## Documentación
 
-- [Capítulos y diagramas del Obligatorio 3](docs/obligatorio-3/README.md).
 - [Colección de Postman](postman/README.md).
-- [Documento de la entrega 2](docs/Obligatorio2-Edison.pdf) (PDF) y su [fuente editable](docs/Obligatorio2-Edison.docx) (Word).
+- [Documento del Obligatorio 3](docs/Obligatorio3-Edison.pdf) (PDF) y su [fuente editable](docs/Obligatorio3-Edison.docx) (Word).
 - [Especificación del protocolo TCP](docs/protocolo.md).
