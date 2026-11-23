@@ -41,7 +41,7 @@ package "Api (adaptadores de entrada)" as Api {
     Content-Security-Policy 'self'
   }
   class ManejadorDeErrores <<IExceptionHandler>> {
-    RpcException -> ProblemDetails (§6.3)
+    RpcException -> ProblemDetails
     pagos caído -> 503
   }
 }
