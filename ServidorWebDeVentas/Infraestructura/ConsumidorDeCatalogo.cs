@@ -31,6 +31,12 @@ internal sealed class ConsumidorDeCatalogo : ConsumidorDeCola
     protected override Task<string> DeclararColaAsync(IChannel canal, CancellationToken token)
         => Topologia.DeclararColaDeCatalogoAsync(canal, token);
 
+    // Tras una caída de RabbitMQ la cola exclusiva vuelve vacía: los cambios publicados mientras no
+    // existía no llegan. Se cierran los WebSockets y cada navegador se reconecta y vuelve a pedir la
+    // foto completa del catálogo, que ya los incluye.
+    protected override Task AlRecuperarLaConexionAsync(CancellationToken token)
+        => _central.ReconectarATodosAsync();
+
     protected override async Task ProcesarAsync(EventoRecibido evento, CancellationToken token)
     {
         if (CambiosDelCatalogo.IntentarTraducir(evento, out string mensaje))

@@ -24,6 +24,7 @@ internal static class CatalogoEnVivoTests
         yield return new("W02 un navegador que cierra se da de baja", NavegadorQueCierra);
         yield return new("W03 200 cambios simultáneos llegan enteros a la misma conexión (trampa 13)", EnviosSimultaneos);
         yield return new("W04 sin upgrade a WebSocket responde 400", SinUpgrade);
+        yield return new("W05 tras recuperar RabbitMQ se cierran los WebSockets para que recarguen el catálogo", ReconectarATodos);
     }
 
     public static IEnumerable<Prueba> CasosConRabbit()
@@ -80,6 +81,33 @@ internal static class CatalogoEnVivoTests
         HttpResponseMessage respuesta = await web.CreateClient().GetAsync("/ws/catalogo");
         Exigir(respuesta.StatusCode == HttpStatusCode.BadRequest
             && respuesta.Content.Headers.ContentType?.MediaType == "application/problem+json", "400 como ProblemDetails");
+    }
+
+    // El navegador ve el cierre y, como ante cualquier corte, se reconecta y pide la foto completa.
+    private static async Task ReconectarATodos()
+    {
+        await using FabricaWeb web = new();
+        using WebSocket uno = await ConectarAsync(web);
+        using WebSocket otro = await ConectarAsync(web);
+        await EsperarAsync(() => web.Central.Conectados == 2);
+
+        await web.Central.ReconectarATodosAsync();
+
+        Exigir(await RecibeCierreAsync(uno) && await RecibeCierreAsync(otro), "Los dos reciben el cierre");
+        await EsperarAsync(() => web.Central.Conectados == 0);
+    }
+
+    private static async Task<bool> RecibeCierreAsync(WebSocket socket)
+    {
+        using CancellationTokenSource limite = new(EsperaMaxima);
+        WebSocketReceiveResult recibido = await socket.ReceiveAsync(new byte[256], limite.Token);
+        if (recibido.MessageType != WebSocketMessageType.Close)
+        {
+            return false;
+        }
+
+        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Recargar", CancellationToken.None);
+        return true;
     }
 
     // Con un RabbitMQ real (el del compose): el consumidor del web declara su cola exclusiva y
