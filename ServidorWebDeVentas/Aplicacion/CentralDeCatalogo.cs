@@ -45,6 +45,26 @@ public sealed class CentralDeCatalogo
         return Task.WhenAll(_conexiones.Select(par => EnviarAsync(par.Key, par.Value, datos, token)));
     }
 
+    // Cierra todas las conexiones abiertas: cada navegador se reconecta solo y vuelve a cargar el
+    // catálogo completo. Sirve cuando esta instancia pudo perderse cambios (broker recuperado).
+    public Task ReconectarATodosAsync()
+    {
+        _registro.LogInformation("Catálogo en vivo: se pide a {Conectados} navegadores que vuelvan a cargar el catálogo", Conectados);
+        return Task.WhenAll(_conexiones.Values.Select(CerrarSinFallarAsync));
+    }
+
+    // Una conexión que el navegador cerró mientras tanto ya no tiene nada que cerrar.
+    private static async Task CerrarSinFallarAsync(ConexionWeb conexion)
+    {
+        try
+        {
+            await conexion.CerrarAsync();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
     private async Task EnviarAsync(Guid id, ConexionWeb conexion, byte[] datos, CancellationToken token)
     {
         try

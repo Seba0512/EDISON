@@ -371,6 +371,8 @@ Ctrl+C en su ventana.
 
 ## Documentación
 
-- [Colección de Postman](postman/README.md).
 - [Documento del Obligatorio 3](docs/Obligatorio3-Edison.pdf) (PDF) y su [fuente editable](docs/Obligatorio3-Edison.docx) (Word).
+- [Diagramas UML](docs/uml/), con su fuente PlantUML (`.puml`) junto a cada imagen.
+- [Colección de Postman](postman/README.md).
 - [Especificación del protocolo TCP](docs/protocolo.md).
+- Los documentos de las entregas 1 y 2 están adjuntos a los releases `Obligatorio1` y `Obligatorio2` del repositorio.
