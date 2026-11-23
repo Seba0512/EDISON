@@ -44,6 +44,7 @@
 									"script": {
 										"type": "text/javascript",
 										"exec": [
+											"const cryptoJs = require('crypto-js');",
 											"pm.test('201 con Location a la sesión actual', () => {",
 											"    pm.response.to.have.status(201);",
 											"    pm.expect(pm.response.headers.get('Location')).to.eql('/api/sesiones/actual');",
@@ -54,7 +55,7 @@
 											"    pm.expect(Date.parse(sesion.expiraEn)).to.be.above(Date.now());",
 											"});",
 											"const base64 = sesion.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
-											"const datos = JSON.parse(CryptoJS.enc.Base64.parse(base64).toString(CryptoJS.enc.Utf8));",
+											"const datos = JSON.parse(cryptoJs.enc.Base64.parse(base64).toString(cryptoJs.enc.Utf8));",
 											"pm.test('El JWT es del usuario, de emisor edison y audiencia edison-web', () => {",
 											"    pm.expect(datos.sub).to.eql(pm.environment.get('usuario'));",
 											"    pm.expect(datos.iss).to.eql('edison');",
@@ -486,11 +487,12 @@
 									"script": {
 										"type": "text/javascript",
 										"exec": [
+											"const cryptoJs = require('crypto-js');",
 											"const partes = pm.environment.get('token').split('.');",
 											"const base64 = partes[1].replace(/-/g, '+').replace(/_/g, '/');",
-											"const datos = JSON.parse(CryptoJS.enc.Base64.parse(base64).toString(CryptoJS.enc.Utf8));",
+											"const datos = JSON.parse(cryptoJs.enc.Base64.parse(base64).toString(cryptoJs.enc.Utf8));",
 											"datos.sub = 'otro-usuario';",
-											"partes[1] = CryptoJS.enc.Base64.stringify(CryptoJS.enc.Utf8.parse(JSON.stringify(datos)))",
+											"partes[1] = cryptoJs.enc.Base64.stringify(cryptoJs.enc.Utf8.parse(JSON.stringify(datos)))",
 											"    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');",
 											"pm.variables.set('tokenManipulado', partes.join('.'));"
 										]
@@ -1263,14 +1265,15 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
-									"const base64url = (palabras) => CryptoJS.enc.Base64.stringify(palabras)",
+									"const cryptoJs = require('crypto-js');",
+									"const base64url = (palabras) => cryptoJs.enc.Base64.stringify(palabras)",
 									"    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');",
-									"const json = (objeto) => base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(objeto)));",
+									"const json = (objeto) => base64url(cryptoJs.enc.Utf8.parse(JSON.stringify(objeto)));",
 									"const ahora = Math.floor(Date.now() / 1000);",
 									"const sinFirma = json({ alg: 'HS256', typ: 'JWT' }) + '.' + json({",
 									"    sub: pm.environment.get('usuario'), iss: 'edison', aud: 'edison-web', iat: ahora, nbf: ahora, exp: ahora + 600",
 									"});",
-									"const firma = base64url(CryptoJS.HmacSHA256(sinFirma, 'una_clave_que_no_es_la_del_servidor_web_ni_pagos'));",
+									"const firma = base64url(cryptoJs.HmacSHA256(sinFirma, 'una_clave_que_no_es_la_del_servidor_web_ni_pagos'));",
 									"pm.variables.set('tokenOtraClave', sinFirma + '.' + firma);"
 								]
 							}
@@ -1411,6 +1414,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -1422,7 +1426,7 @@
 									"    urlWebhookComprobante: null",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', cuerpo);",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
@@ -1489,6 +1493,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -1500,7 +1505,7 @@
 									"    urlWebhookComprobante: null",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', cuerpo);",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
@@ -1566,6 +1571,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -1577,7 +1583,7 @@
 									"    urlWebhookComprobante: null",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, 'secreto_que_no_es_el_del_servidor').toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, 'secreto_que_no_es_el_del_servidor').toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', cuerpo);",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
@@ -1645,6 +1651,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -1656,7 +1663,7 @@
 									"    urlWebhookComprobante: null",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', cuerpo);",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
@@ -1716,6 +1723,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -1727,7 +1735,7 @@
 									"    urlWebhookComprobante: null",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', JSON.stringify({ ...aviso, importe: 1 }));",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
@@ -1795,6 +1803,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -1806,7 +1815,7 @@
 									"    urlWebhookComprobante: null",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', cuerpo);",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
@@ -1874,6 +1883,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -1882,7 +1892,7 @@
 									"    importe: Number(pm.environment.get('importe'))",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', cuerpo);",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
@@ -1950,6 +1960,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -1959,7 +1970,7 @@
 									"    importe: Number(pm.environment.get('importe'))",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', cuerpo);",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
@@ -2026,6 +2037,7 @@
 							"script": {
 								"type": "text/javascript",
 								"exec": [
+									"const cryptoJs = require('crypto-js');",
 									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
 									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
 									"const aviso = {",
@@ -2035,7 +2047,7 @@
 									"    importe: Number(pm.environment.get('importe'))",
 									"};",
 									"const cuerpo = JSON.stringify(aviso);",
-									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"const firma = 'sha256=' + cryptoJs.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(cryptoJs.enc.Hex);",
 									"pm.variables.set('cuerpoWebhook', cuerpo);",
 									"pm.variables.set('firmaWebhook', firma);"
 								]
