@@ -51,11 +51,17 @@ public abstract class ConsumidorDeCola : BackgroundService
     protected virtual Task<string> DeclararColaAsync(IChannel canal, CancellationToken token)
         => Task.FromResult(Cola);
 
+    // Hook del Template Method: corre cuando la recuperación automática reabrió la conexión y volvió
+    // a declarar la cola. Una cola durable no pierde nada mientras el broker está caído, pero una
+    // exclusiva se recrea vacía: su consumidor puede compensar acá los eventos que no recibió.
+    protected virtual Task AlRecuperarLaConexionAsync(CancellationToken token) => Task.CompletedTask;
+
     protected override async Task ExecuteAsync(CancellationToken detener)
     {
         _detener = detener;
         await using IConnection conexion =
             await ConexionRabbit.AbrirAsync(_opciones, NombreDelCliente, Log, detener);
+        conexion.RecoverySucceededAsync += (_, _) => AtenderRecuperacionAsync();
         await using IChannel canal = await conexion.CreateChannelAsync(cancellationToken: detener);
         await Topologia.DeclararAsync(canal, detener);
         string cola = await DeclararColaAsync(canal, detener);
@@ -66,6 +72,20 @@ public abstract class ConsumidorDeCola : BackgroundService
         Log.LogInformation("Consumiendo la cola {Cola}", cola);
         await EsperarDetencionAsync(detener);
         await CerrarAsync(canal, conexion);
+    }
+
+    // Borde del evento de la conexión: un error del hook no puede tirar el servicio.
+    private async Task AtenderRecuperacionAsync()
+    {
+        Log.LogInformation("Conexión con RabbitMQ recuperada; consumiendo de nuevo la cola");
+        try
+        {
+            await AlRecuperarLaConexionAsync(_detener);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Log.LogWarning(error, "No se pudo completar la acción posterior a la recuperación");
+        }
     }
 
     private async Task AtenderAsync(IChannel canal, BasicDeliverEventArgs entrega)
