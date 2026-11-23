@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\Contratos\Contratos.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+      <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
+      <PackageReference Include="Grpc.Tools" Version="2.85.0">
+        <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        <PrivateAssets>all</PrivateAssets>
+      </PackageReference>
+      <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.11" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <Protobuf Include="..\Contratos\Protos\edison_principal.proto" GrpcServices="Client" Link="Protos\edison_principal.proto" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <InternalsVisibleTo Include="ServidorWebDeVentas.Tests" />
+    </ItemGroup>
+
+    <!-- El cliente web también se copia junto al .dll al compilar: así se sirve aunque el
+         ejecutable se lance desde otra carpeta (ver ClienteWeb.ElegirArchivos). -->
+    <ItemGroup>
+      <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+</Project>

@@ -4,6 +4,7 @@ using Common;
 using MySqlConnector;
 using Servidor;
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Excepciones;
 using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
@@ -88,8 +89,8 @@ internal static class IntegracionMysql
         }
 
         ServicioDeModelos bloqueado = await CrearModelo("h04reservado");
-        await Sql("INSERT INTO reservas (id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion) " +
-            "SELECT UUID(), creador, id, nombre, 'Pendiente', UTC_TIMESTAMP(), UTC_TIMESTAMP() FROM modelos WHERE nombre='h04reservado'");
+        await Sql("INSERT INTO reservas (id, usuario, modelo_id, nombre_modelo, estado, fecha_creacion, ultima_actualizacion, precio_reserva) " +
+            "SELECT UUID(), creador, id, nombre, 'Pendiente', UTC_TIMESTAMP(), UTC_TIMESTAMP(), precio FROM modelos WHERE nombre='h04reservado'");
         bool rechazo = false;
         try { await bloqueado.EliminarModeloAsync("h04reservado", new Usuario(Autor, Clave)); }
         catch (DominioException) { rechazo = true; }
@@ -279,12 +280,12 @@ internal sealed class RepositorioConVentana : IRepositorioDeModelos
     public Task<VehiculoModelo?> BuscarPorNombreAsync(string nombre) => _real.BuscarPorNombreAsync(nombre);
     public Task<VehiculoModelo?> BuscarPorIdAsync(int id) => _real.BuscarPorIdAsync(id);
     public Task<IReadOnlyList<ModeloConConfirmadas>> ListarAsync() => _real.ListarAsync();
-    public Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string usuario) => _real.AgregarAsync(modelo, actividad, usuario);
-    public Task ActualizarAsync(VehiculoModelo modelo, Actividad actividad, string usuario) => _real.ActualizarAsync(modelo, actividad, usuario);
-    public async Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string usuario)
+    public Task AgregarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null) => _real.AgregarAsync(modelo, actividad, usuario, eventos);
+    public Task ActualizarAsync(VehiculoModelo modelo, Actividad? actividad, string? usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null) => _real.ActualizarAsync(modelo, actividad, usuario, eventos);
+    public async Task EliminarAsync(VehiculoModelo modelo, Actividad actividad, string usuario, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         if (Antes is not null) await Antes();
-        await _real.EliminarAsync(modelo, actividad, usuario);
+        await _real.EliminarAsync(modelo, actividad, usuario, eventos);
         if (Despues is not null) await Despues();
     }
 }

@@ -9,7 +9,8 @@ public enum TipoActividad
     ModeloEliminado,
     ReservaCreada,
     ReservaCancelada,
-    Compra
+    Compra,
+    VentaPagada
 }
 
 public class Actividad
@@ -76,5 +77,11 @@ public class Actividad
     public static Actividad Compra(string nombreModelo)
     {
         return new Actividad(TipoActividad.Compra, $"Se confirmó su reserva de {nombreModelo}");
+    }
+
+    // La compra es la reserva confirmada; la venta, esa compra ya pagada.
+    public static Actividad VentaPagada(string nombreModelo)
+    {
+        return new Actividad(TipoActividad.VentaPagada, $"Pagó su reserva de {nombreModelo}");
     }
 }

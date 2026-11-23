@@ -1,0 +1,66 @@
+syntax = "proto3";
+option csharp_namespace = "Contratos.Principal";
+package edison.principal;
+
+import "google/protobuf/timestamp.proto";
+
+service Autenticacion {
+  // Reusa ServicioDeUsuarios.IniciarSesionAsync: misma regla y mismo historial.
+  rpc Autenticar (CredencialesGrpc) returns (UsuarioAutenticado);
+}
+
+service Catalogo {
+  rpc ListarModelos (FiltroCatalogo) returns (ListaDeModelos);
+  rpc ObtenerModelo (NombreDeModelo) returns (ModeloGrpc);
+}
+
+service Reservas {
+  rpc ListarDeUsuario (ConsultaDeReservas) returns (ListaDeReservas);
+  rpc ObtenerReserva (ReferenciaDeReserva) returns (ReservaGrpc);
+  // SGP1: confirmada + del usuario + sin pago en curso. Bloquea la cancelación.
+  rpc ReservarParaPago (SolicitudDePago) returns (ReservaParaPago);
+  // Pago rechazado: la reserva vuelve a poder pagarse o cancelarse.
+  rpc LiberarPago (LiberacionDePago) returns (Vacio);
+}
+
+// Idea de los docentes: "poder cambiar los precios del catálogo en tiempo real".
+// Solo para el cliente administrativo: exige la metadata "x-admin-token" = ADMIN_TOKEN.
+service Administracion {
+  rpc CambiarPrecio (CambioDePrecio) returns (ModeloGrpc);
+}
+
+message Vacio {}
+
+message CambioDePrecio { string modelo = 1; int64 precio_nuevo = 2; }
+
+message CredencialesGrpc { string usuario = 1; string clave = 2; }
+message UsuarioAutenticado { string usuario = 1; }
+
+message FiltroCatalogo { string texto = 1; }   // vacío = sin filtro
+message NombreDeModelo { string nombre = 1; }
+message ModeloGrpc {
+  string nombre = 1;
+  string descripcion = 2;
+  int64 precio = 3;
+  int32 stock_total = 4;
+  int32 disponibles = 5;
+  google.protobuf.Timestamp fecha_entrega = 6;
+}
+message ListaDeModelos { repeated ModeloGrpc modelos = 1; }
+
+message ConsultaDeReservas { string usuario = 1; string estado = 2; }  // estado vacío = todas
+message ReferenciaDeReserva { string id_reserva = 1; }
+message ReservaGrpc {
+  string id_reserva = 1;
+  string usuario = 2;
+  string modelo = 3;
+  string estado = 4;             // Pendiente | Confirmada | Rechazada | Cancelada | Vendida
+  int64 precio_reservado = 5;
+  string id_pago_en_curso = 6;   // vacío si no hay
+  google.protobuf.Timestamp creada = 7;
+}
+message ListaDeReservas { repeated ReservaGrpc reservas = 1; }
+
+message SolicitudDePago { string id_reserva = 1; string usuario = 2; string id_pago = 3; }
+message ReservaParaPago { string id_reserva = 1; string modelo = 2; int64 importe = 3; }
+message LiberacionDePago { string id_reserva = 1; string id_pago = 2; }

@@ -7,7 +7,8 @@ public enum EstadoDeReserva
     Pendiente,
     Confirmada,
     Rechazada,
-    Cancelada
+    Cancelada,
+    Vendida
 }
 
 public sealed record LecturaDeReserva(
@@ -16,10 +17,13 @@ public sealed record LecturaDeReserva(
     EstadoDeReserva Estado,
     DateTime FechaCreacion,
     DateTime UltimaActualizacion,
-    string NombreSolicitante);
+    string NombreSolicitante,
+    decimal PrecioReservado,
+    Guid? IdPagoEnCurso);
 
 // Las transiciones las coordinan los servicios bajo el candado global. Pendiente puede confirmarse,
-// rechazarse o cancelarse. Confirmada solo puede cancelarse. Rechazada y Cancelada son finales.
+// rechazarse o cancelarse. Confirmada puede cancelarse (sin pago en curso) o venderse. Rechazada,
+// Cancelada y Vendida son finales.
 // Guarda el nombre del modelo y no una referencia: sigue mostrándose aunque el modelo se dé de baja.
 public class Reserva
 {
@@ -37,6 +41,12 @@ public class Reserva
     public DateTime FechaCreacion { get; }
 
     public DateTime UltimaActualizacion { get; private set; }
+
+    // Precio del modelo al momento de pedir la reserva. Lo que cueste después no la afecta (SP1).
+    public decimal PrecioReservado { get; }
+
+    // Pago registrado y todavía sin resolver. Mientras exista, la reserva no se puede cancelar.
+    public Guid? IdPagoEnCurso { get; private set; }
 
     public decimal? PrecioAprobado { get; private set; }
 
@@ -59,6 +69,7 @@ public class Reserva
         NombreSolicitante = solicitante.NombreUsuario;
         ModeloId = modelo.Id;
         NombreModelo = modelo.Nombre;
+        PrecioReservado = modelo.Datos.Precio;
         Estado = EstadoDeReserva.Pendiente;
         FechaCreacion = DateTime.UtcNow;
         UltimaActualizacion = FechaCreacion;
@@ -71,7 +82,8 @@ public class Reserva
         string nombreModelo,
         EstadoDeReserva estado,
         DateTime fechaCreacion,
-        DateTime ultimaActualizacion)
+        DateTime ultimaActualizacion,
+        decimal precioReservado)
     {
         Id = id;
         NombreSolicitante = nombreSolicitante;
@@ -80,6 +92,7 @@ public class Reserva
         Estado = estado;
         FechaCreacion = fechaCreacion;
         UltimaActualizacion = ultimaActualizacion;
+        PrecioReservado = precioReservado;
     }
 
     // Rehidrata una reserva guardada. Las fechas están en UTC: la base las devuelve sin zona.
@@ -93,7 +106,9 @@ public class Reserva
         DateTime ultimaActualizacion,
         decimal? precioAprobado = null,
         DateTime? fechaAprobacion = null,
-        long? numeroComprobante = null)
+        long? numeroComprobante = null,
+        decimal precioReservado = 0,
+        Guid? idPagoEnCurso = null)
     {
         Reserva reserva = new Reserva(
             id,
@@ -102,7 +117,9 @@ public class Reserva
             nombreModelo,
             estado,
             DateTime.SpecifyKind(fechaCreacion, DateTimeKind.Utc),
-            DateTime.SpecifyKind(ultimaActualizacion, DateTimeKind.Utc));
+            DateTime.SpecifyKind(ultimaActualizacion, DateTimeKind.Utc),
+            precioReservado);
+        reserva.IdPagoEnCurso = idPagoEnCurso;
         reserva.PrecioAprobado = precioAprobado;
         reserva.NumeroComprobante = numeroComprobante;
         reserva.FechaAprobacion = fechaAprobacion is DateTime fecha
@@ -113,7 +130,9 @@ public class Reserva
 
     public bool EstaPendiente => Estado == EstadoDeReserva.Pendiente;
 
-    public bool EstaActiva => Estado is EstadoDeReserva.Pendiente or EstadoDeReserva.Confirmada;
+    // Una unidad vendida sigue ocupando stock.
+    public bool EstaActiva => Estado is EstadoDeReserva.Pendiente or EstadoDeReserva.Confirmada
+        or EstadoDeReserva.Vendida;
 
     public string NombreDelModelo()
     {
@@ -128,14 +147,16 @@ public class Reserva
     public LecturaDeReserva TomarLectura()
     {
         return new LecturaDeReserva(
-            Id, NombreModelo, Estado, FechaCreacion, UltimaActualizacion, NombreSolicitante);
+            Id, NombreModelo, Estado, FechaCreacion, UltimaActualizacion, NombreSolicitante,
+            PrecioReservado, IdPagoEnCurso);
     }
 
-    internal void Confirmar(decimal precio)
+    // Se aprueba con el precio de cuando se pidió, no con el vigente al vencer el plazo (SP1).
+    internal void Confirmar()
     {
         ExigirQueEstePendiente("confirmar");
         PasarA(EstadoDeReserva.Confirmada);
-        PrecioAprobado = precio;
+        PrecioAprobado = PrecioReservado;
         FechaAprobacion = UltimaActualizacion;
     }
 
@@ -147,12 +168,80 @@ public class Reserva
 
     internal void Cancelar()
     {
+        if (Estado == EstadoDeReserva.Vendida || IdPagoEnCurso is not null)
+        {
+            throw new DominioException("La reserva tiene un pago asociado y no se puede cancelar");
+        }
+
         if (Estado is EstadoDeReserva.Rechazada or EstadoDeReserva.Cancelada)
         {
             throw new DominioException($"No se puede cancelar una reserva {Estado}");
         }
 
         PasarA(EstadoDeReserva.Cancelada);
+    }
+
+    // SGP1: solo el dueño paga, solo una confirmada y de a un pago por vez. Repetir el mismo pago
+    // no falla, así quien llama puede reintentar si se le cortó la respuesta.
+    internal void ReservarParaPago(Guid idPago, string nombreUsuario)
+    {
+        ExigirIdDePago(idPago);
+        if (!FueHechaPor(nombreUsuario))
+        {
+            throw new AccesoDenegadoException("Solo se pueden pagar las reservas propias");
+        }
+
+        if (IdPagoEnCurso == idPago)
+        {
+            return;
+        }
+
+        if (Estado != EstadoDeReserva.Confirmada)
+        {
+            throw new DominioException($"Solo se pueden pagar reservas confirmadas y esta está {Estado}");
+        }
+
+        if (IdPagoEnCurso is not null)
+        {
+            throw new DominioException("La reserva ya tiene un pago en curso");
+        }
+
+        IdPagoEnCurso = idPago;
+    }
+
+    // Pago rechazado: la reserva vuelve a poder pagarse o cancelarse. Si el pago no es el que está
+    // en curso no hay nada que liberar, así un aviso repetido no rompe nada.
+    internal void LiberarPago(Guid idPago)
+    {
+        if (IdPagoEnCurso == idPago)
+        {
+            IdPagoEnCurso = null;
+        }
+    }
+
+    internal void RegistrarVenta(Guid idPago)
+    {
+        ExigirIdDePago(idPago);
+        if (Estado != EstadoDeReserva.Confirmada)
+        {
+            throw new DominioException($"No se puede vender una reserva {Estado}");
+        }
+
+        if (IdPagoEnCurso != idPago)
+        {
+            throw new DominioException("El pago notificado no es el pago en curso de la reserva");
+        }
+
+        PasarA(EstadoDeReserva.Vendida);
+        IdPagoEnCurso = null;
+    }
+
+    private static void ExigirIdDePago(Guid idPago)
+    {
+        if (idPago == Guid.Empty)
+        {
+            throw new DominioException("El identificador del pago no es válido");
+        }
     }
 
     private void ExigirQueEstePendiente(string operacion)

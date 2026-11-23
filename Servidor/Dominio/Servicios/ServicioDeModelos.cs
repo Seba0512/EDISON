@@ -1,4 +1,5 @@
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Excepciones;
 using Servidor.Dominio.Repositorios;
 
@@ -48,7 +49,8 @@ public class ServicioDeModelos
             }
 
             await _modelos.AgregarAsync(
-                modelo, Actividad.ModeloCreado(ficha.Nombre), creador.NombreUsuario);
+                modelo, Actividad.ModeloCreado(ficha.Nombre), creador.NombreUsuario,
+                new[] { FabricaDeEventos.ModeloActualizado(modelo, confirmadas: 0) });
         }
         finally
         {
@@ -69,13 +71,16 @@ public class ServicioDeModelos
                 ExigirFechaDeEntregaFutura(ficha.Datos.FechaEntregaPrometida);
             }
 
+            int confirmadas = await _reservas.ContarConfirmadasAsync(modelo.Id);
             modelo.ModificarDatos(
                 ficha,
                 solicitante,
-                await _reservas.ContarConfirmadasAsync(modelo.Id),
+                confirmadas,
                 await _reservas.ContarActivasAsync(modelo.Id));
+            // Precio y stock cambian en vivo en el catálogo web (CWP3).
             await _modelos.ActualizarAsync(
-                modelo, Actividad.ModeloModificado(ficha.Nombre), solicitante.NombreUsuario);
+                modelo, Actividad.ModeloModificado(ficha.Nombre), solicitante.NombreUsuario,
+                new[] { FabricaDeEventos.ModeloActualizado(modelo, confirmadas) });
         }
         finally
         {
@@ -111,7 +116,8 @@ public class ServicioDeModelos
         try
         {
             await _modelos.EliminarAsync(
-                modelo, Actividad.ModeloEliminado(modelo.Nombre), solicitante.NombreUsuario);
+                modelo, Actividad.ModeloEliminado(modelo.Nombre), solicitante.NombreUsuario,
+                new[] { FabricaDeEventos.ModeloEliminado(modelo) });
         }
         catch
         {
@@ -123,6 +129,28 @@ public class ServicioDeModelos
             }
 
             throw;
+        }
+    }
+
+    // Lo usa el cliente administrativo por gRPC, ya autorizado con su token. El administrador no es
+    // un usuario del sistema, así que no deja actividad en ningún historial; sí avisa al catálogo.
+    public async Task<LecturaDeModelo> CambiarPrecioAdministrativoAsync(string nombreModelo, decimal precioNuevo)
+    {
+        await _candado.TomarAsync();
+        try
+        {
+            string nombre = nombreModelo?.Trim() ?? string.Empty;
+            VehiculoModelo modelo = await _modelos.BuscarPorNombreAsync(nombre)
+                ?? throw new RecursoInexistenteException($"No existe el modelo {nombre}");
+            modelo.CambiarPrecioAdministrativo(precioNuevo);
+            int confirmadas = await _reservas.ContarConfirmadasAsync(modelo.Id);
+            await _modelos.ActualizarAsync(modelo, actividad: null, nombreUsuario: null,
+                new[] { FabricaDeEventos.ModeloActualizado(modelo, confirmadas) });
+            return modelo.TomarLectura(confirmadas);
+        }
+        finally
+        {
+            _candado.Liberar();
         }
     }
 
@@ -175,6 +203,28 @@ public class ServicioDeModelos
             return (await _modelos.ListarAsync())
                 .Select(item => item.Modelo.TomarLectura(item.Confirmadas))
                 .Where(modelo => modelo.TieneUnidadDisponible)
+                .Where(modelo => Cumple(modelo, filtro))
+                .ToList();
+        }
+        finally
+        {
+            _candado.Liberar();
+        }
+    }
+
+    // Catálogo de los canales nuevos (web y cliente administrativo): a diferencia de BuscarAsync
+    // incluye los agotados, así el precio y la disponibilidad en cero se siguen viendo en vivo.
+    public async Task<IReadOnlyList<LecturaDeModelo>> ListarCatalogoAsync(string? texto)
+    {
+        FiltroDeModelos filtro = FiltroDeModelos.SinFiltros with
+        {
+            Texto = string.IsNullOrWhiteSpace(texto) ? null : texto
+        };
+        await _candado.TomarAsync();
+        try
+        {
+            return (await _modelos.ListarAsync())
+                .Select(item => item.Modelo.TomarLectura(item.Confirmadas))
                 .Where(modelo => Cumple(modelo, filtro))
                 .ToList();
         }

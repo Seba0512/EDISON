@@ -216,6 +216,19 @@ public class VehiculoModelo
             _datos.NombreArchivoImagen);
     }
 
+    // Canal administrativo ("cambiar los precios del catálogo en tiempo real"): no exige ser el
+    // creador ni que queden unidades. Solo cambia el precio vigente; cada reserva ya hecha conserva
+    // el suyo (SP1). El nuevo precio pasa por la misma validación que en el alta.
+    public void CambiarPrecioAdministrativo(decimal precioNuevo)
+    {
+        _datos = new DatosDeModelo(
+            _datos.Nombre,
+            _datos.Descripcion,
+            precioNuevo,
+            _datos.FechaEntregaPrometida,
+            _datos.NombreArchivoImagen);
+    }
+
     // Devuelve la imagen reemplazada para que quien llama borre el archivo sin fugas.
     public string CambiarImagen(Usuario solicitante, string nuevoNombreArchivoImagen, int confirmadas)
     {

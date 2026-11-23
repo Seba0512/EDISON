@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using Common;
 using Servidor;
 using Servidor.Dominio.Entidades;
+using Servidor.Dominio.Eventos;
 using Servidor.Dominio.Excepciones;
 using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
@@ -449,6 +450,8 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     private readonly object _sincronizacion = new();
     public int Compras { get; private set; }
     public int Actualizaciones { get; private set; }
+    public int CambiosDePago { get; private set; }
+    public List<EventoDeIntegracion> Eventos { get; } = new();
     public bool FallarCancelacion { get; set; }
     public bool RedondearFechas { get; set; }
     public bool FallarPrimeraBusqueda { get; set; }
@@ -463,7 +466,8 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     }
     private Reserva Copiar(Reserva r, long? numero = null) => Reserva.Restaurar(r.Id, r.NombreSolicitante, r.ModeloId, r.NombreModelo, r.Estado,
         PersistirFecha(r.FechaCreacion), PersistirFecha(r.UltimaActualizacion), r.PrecioAprobado,
-        r.FechaAprobacion is DateTime fecha ? PersistirFecha(fecha) : null, numero ?? r.NumeroComprobante);
+        r.FechaAprobacion is DateTime fecha ? PersistirFecha(fecha) : null, numero ?? r.NumeroComprobante,
+        r.PrecioReservado, r.IdPagoEnCurso);
     public Task AgregarAsync(Reserva r, Actividad actividad)
     {
         lock (_sincronizacion) { _reservas.Add(r.Id, Copiar(r)); UltimaAgregada = r.Id; }
@@ -474,7 +478,7 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
         if (FallarPrimeraBusqueda && Interlocked.Increment(ref _busquedas) == 1) throw new FallaSql();
         lock (_sincronizacion) return Task.FromResult(_reservas.TryGetValue(id, out Reserva? r) ? Copiar(r) : null);
     }
-    public Task ActualizarEstadoAsync(Reserva r, Actividad? actividad)
+    public Task ActualizarEstadoAsync(Reserva r, Actividad? actividad, IReadOnlyCollection<EventoDeIntegracion>? eventos = null)
     {
         lock (_sincronizacion)
         {
@@ -489,6 +493,7 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
             }
             _reservas[r.Id] = Copiar(r, numero);
             Actualizaciones++;
+            Eventos.AddRange(eventos ?? Array.Empty<EventoDeIntegracion>());
             if (actividad?.Tipo == TipoActividad.Compra) Compras++;
         }
         return Task.CompletedTask;
@@ -499,8 +504,13 @@ internal sealed class ReservasEnPrueba : IRepositorioDeReservas
     public Task<IReadOnlyList<Reserva>> ListarParaComprobantesAsync(CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
-        return Task.FromResult(Copias(r => r.Estado is EstadoDeReserva.Confirmada or EstadoDeReserva.Cancelada));
+        return Task.FromResult(Copias(r => r.Estado is EstadoDeReserva.Confirmada or EstadoDeReserva.Cancelada or EstadoDeReserva.Vendida));
     }
-    public Task<int> ContarConfirmadasAsync(int id) => Task.FromResult(Copias(r => r.ModeloId == id && r.Estado == EstadoDeReserva.Confirmada).Count);
+    public Task ActualizarPagoEnCursoAsync(Reserva r)
+    {
+        lock (_sincronizacion) { _reservas[r.Id] = Copiar(r); CambiosDePago++; }
+        return Task.CompletedTask;
+    }
+    public Task<int> ContarConfirmadasAsync(int id) => Task.FromResult(Copias(r => r.ModeloId == id && r.Estado is EstadoDeReserva.Confirmada or EstadoDeReserva.Vendida).Count);
     public Task<int> ContarActivasAsync(int id) => Task.FromResult(Copias(r => r.ModeloId == id && r.EstaActiva).Count);
 }

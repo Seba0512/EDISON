@@ -1,0 +1,26 @@
+@startuml estados-pago
+title Estados de un pago y de su notificación (SGP2, SGP4)
+skinparam shadowing false
+skinparam defaultFontSize 11
+
+state "Pendiente" as Pendiente : el servidor principal apartó la reserva\n(IdPagoEnCurso = id del pago)
+state "Rechazado" as Rechazado : tarjeta terminada en 0000\nmotivo: Fondos insuficientes
+state "Acreditado" as Acreditado {
+  state "Aviso pendiente" as AvisoPendiente : fila en notificaciones_pendientes
+  state "Aviso enviado" as AvisoEnviado : SP respondió 2xx\n(nueva:true o nueva:false)
+  state "Aviso descartado" as AvisoDescartado : SP respondió 401 o 409
+
+  [*] --> AvisoPendiente : misma transacción\nque la acreditación
+  AvisoPendiente --> AvisoPendiente : 5xx / timeout:\nreintento en 2, 4, 8... 60 s
+  AvisoPendiente --> AvisoEnviado : 2xx
+  AvisoPendiente --> AvisoDescartado : 401 / 409
+  AvisoEnviado --> AvisoPendiente : reenvío manual\nPOST /api/pagos/{id}/notificaciones
+  AvisoDescartado --> AvisoPendiente : reenvío manual
+}
+
+[*] --> Pendiente : POST /api/pagos -> 202
+Pendiente --> Acreditado : ProcesadorDePagos\n(tras PAGOS_DEMORA_SEGUNDOS)
+Pendiente --> Rechazado : ProcesadorDePagos\n+ gRPC LiberarPago
+Pendiente --> Pendiente : SGP reinicia:\nse reencola al arrancar
+Rechazado --> [*] : la reserva vuelve a poder\npagarse (otro pago) o cancelarse
+@enduml

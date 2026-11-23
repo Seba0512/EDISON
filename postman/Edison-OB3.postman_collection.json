@@ -1,0 +1,2132 @@
+{
+	"info": {
+		"_postman_id": "6c06007e-b7e7-d467-3708-837ef606d629",
+		"name": "Edison OB3 - Web, Pagos y Webhook",
+		"description": "Prueba las APIs REST del Obligatorio 3 y el webhook de pagos, con el caso feliz y al menos un caso borde por endpoint:\n\n| Carpeta | Servidor | Qué cubre |\n|---|---|---|\n| 1. Servidor web de ventas | `{{urlWeb}}` (8081) | Sesiones JWT (CWP1), catálogo (CWP2), reservas del usuario y pagos reenviados al servidor de pagos (CWP4) |\n| 2. Servidor de pagos | `{{urlPagos}}` (8082) | Consulta de pagos y de los pagos de una reserva (SGP3), JWT de otra clave, reenvío manual de la notificación (SGP4) |\n| 3. Webhook de pagos | `{{urlWebhookPrincipal}}` (5002) | Aviso `pago.acreditado` con firma HMAC válida e inválida, cuerpo alterado, aviso repetido (SP3: una notificación = una venta) |\n\nArchivos:\n\n- `Edison-OB3.postman_collection.json`: la colección (formato Postman v2.1).\n- `Edison-OB3.postman_environment.json`: el environment para el `docker compose` local.\n\n## Antes de correrla\n\n1. Levantar todo: `docker compose up -d --build` (con el `.env` copiado de `.env.example`).\n2. Desde la consola (`Cliente`), con el usuario del environment (`usuario` / `clave`):\n   registrarse si hace falta, reservar un modelo y esperar `PLAZO_RESERVA_SEGUNDOS` a que la reserva quede **Confirmada**. Cada corrida completa paga y vende una reserva, así que para volver a correrla hace falta otra reserva confirmada.\n3. Para los casos de recurso ajeno (403), registrar un segundo usuario (`usuarioAjeno` / `claveAjena`). Si `usuarioAjeno` queda vacío, esos casos se saltean.\n4. `webhookSecreto` tiene que ser igual a `WEBHOOK_SECRETO` del `.env` (el valor por defecto es el de `.env.example`).\n5. Dejar `PAGOS_DEMORA_SEGUNDOS` mayor a 0 (por defecto 5): el caso \"pagar con un pago en curso\" necesita que el primer pago siga Pendiente.\n\n## Cómo correrla\n\n- **Postman:** importar los dos archivos, elegir el environment *Edison OB3 - local (docker compose)* y ejecutar la colección completa con el *Collection Runner*, en orden. Los pedidos guardan en el environment lo que usan los siguientes (`token`, `idReserva`, `idPago`, …) y los que consultan un pago se repiten solos mientras siga Pendiente.\n- **Línea de comandos (opcional):** `npx newman run postman/Edison-OB3.postman_collection.json -e postman/Edison-OB3.postman_environment.json`\n\nCada pedido también se puede mandar suelto después de una corrida, y su descripción explica qué espera.\n\n## Notas\n\n- La regla de simulación del servidor de pagos (SGP2): una tarjeta terminada en `0000` se rechaza y cualquier otra se acredita. La colección usa una de cada una.\n- El aviso del webhook se firma en el *pre-request* de cada pedido: `X-Edison-Firma: sha256=<hex de HMAC-SHA256(webhookSecreto, cuerpo crudo)>`.\n- El caso feliz del webhook devuelve `nueva: true` si llegó antes que el aviso automático del servidor de pagos (o con `PAGOS_NOTIFICAR=false`), y `nueva: false` si ese aviso ya había llegado. En los dos casos hay una sola venta.\n- El catálogo en vivo (CWP3) va por WebSocket (`ws://localhost:8081/ws/catalogo`) y no entra en el runner. Se puede abrir desde Postman con *New → WebSocket*: cada cambio de precio o de stock llega como un mensaje JSON.\n",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"auth": {
+		"type": "bearer",
+		"bearer": [
+			{
+				"key": "token",
+				"value": "{{token}}",
+				"type": "string"
+			}
+		]
+	},
+	"event": [
+		{
+			"listen": "test",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					"// Vale para todos los pedidos: ningún servidor expone la cabecera Server (§8).",
+					"pm.test('No expone la cabecera Server', () => pm.expect(pm.response.headers.has('Server')).to.be.false);"
+				]
+			}
+		}
+	],
+	"item": [
+		{
+			"name": "1. Servidor web de ventas",
+			"description": "BFF del navegador en {{urlWeb}} (§8.1).",
+			"item": [
+				{
+					"name": "1.1 Sesiones (CWP1)",
+					"description": "Login y logout stateless con JWT. Mismos usuarios que el OB1/OB2: se validan contra el servidor principal por gRPC.",
+					"item": [
+						{
+							"name": "Iniciar sesión",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('201 con Location a la sesión actual', () => {",
+											"    pm.response.to.have.status(201);",
+											"    pm.expect(pm.response.headers.get('Location')).to.eql('/api/sesiones/actual');",
+											"});",
+											"const sesion = pm.response.json();",
+											"pm.test('Trae un JWT y cuándo vence', () => {",
+											"    pm.expect(sesion.token.split('.')).to.have.lengthOf(3);",
+											"    pm.expect(Date.parse(sesion.expiraEn)).to.be.above(Date.now());",
+											"});",
+											"const base64 = sesion.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');",
+											"const datos = JSON.parse(CryptoJS.enc.Base64.parse(base64).toString(CryptoJS.enc.Utf8));",
+											"pm.test('El JWT es del usuario, de emisor edison y audiencia edison-web', () => {",
+											"    pm.expect(datos.sub).to.eql(pm.environment.get('usuario'));",
+											"    pm.expect(datos.iss).to.eql('edison');",
+											"    pm.expect(datos.aud).to.eql('edison-web');",
+											"});",
+											"pm.environment.set('token', sesion.token);"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/sesiones",
+								"description": "Caso feliz: 201 con el JWT y su vencimiento. Guarda `token` en el environment; el resto de la colección lo usa como Bearer.",
+								"auth": {
+									"type": "noauth"
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"usuario\": \"{{usuario}}\",\n    \"clave\": \"{{clave}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Iniciar sesión - clave incorrecta",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('401 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(401);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(401);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});",
+											"pm.test('No devuelve token', () => pm.expect(pm.response.json().token).to.be.undefined);"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/sesiones",
+								"description": "Caso borde: el servidor principal rechaza las credenciales → 401, sin token.",
+								"auth": {
+									"type": "noauth"
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"usuario\": \"{{usuario}}\",\n    \"clave\": \"clave-incorrecta-{{$randomInt}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Iniciar sesión - faltan datos",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('400 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(400);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(400);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/sesiones",
+								"description": "Caso borde: sin clave → 400 (no llega a consultar al servidor principal).",
+								"auth": {
+									"type": "noauth"
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"usuario\": \"{{usuario}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Iniciar sesión - usuario ajeno",
+							"event": [
+								{
+									"listen": "prerequest",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"if (!pm.environment.get('usuarioAjeno')) {",
+											"    pm.environment.unset('tokenAjeno');",
+											"    console.log('Sin usuarioAjeno: se saltean los casos de recurso ajeno (403)');",
+											"    pm.execution.skipRequest();",
+											"}"
+										]
+									}
+								},
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('201 para el segundo usuario', () => pm.response.to.have.status(201));",
+											"if (pm.response.code === 201) pm.environment.set('tokenAjeno', pm.response.json().token);",
+											"else pm.environment.unset('tokenAjeno');"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/sesiones",
+								"description": "Segundo usuario para los casos de recurso ajeno (403). Opcional: si `usuarioAjeno` está vacío se saltea, y los casos 403 también.",
+								"auth": {
+									"type": "noauth"
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"usuario\": \"{{usuarioAjeno}}\",\n    \"clave\": \"{{claveAjena}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Cerrar sesión",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('204 sin cuerpo', () => {",
+											"    pm.response.to.have.status(204);",
+											"    pm.expect(pm.response.text()).to.be.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "DELETE",
+								"header": [],
+								"url": "{{urlWeb}}/api/sesiones/actual",
+								"description": "Caso feliz: 204. Stateless: el servidor no guarda sesiones, el navegador descarta el token. El token sigue valiendo hasta que vence (no hay revocación, §17): por eso la colección lo sigue usando."
+							},
+							"response": []
+						},
+						{
+							"name": "Cerrar sesión - sin token",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('401 sin token', () => pm.response.to.have.status(401));"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "DELETE",
+								"header": [],
+								"url": "{{urlWeb}}/api/sesiones/actual",
+								"description": "Caso borde: sin Bearer → 401.",
+								"auth": {
+									"type": "noauth"
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "1.2 Catálogo (CWP2)",
+					"description": "Público: ver modelos no requiere login (supuesto documentado). Los cambios en vivo (CWP3) van por WebSocket en /ws/catalogo; Postman los puede ver con un pedido WebSocket aparte (no entra en el runner).",
+					"item": [
+						{
+							"name": "Listar modelos",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"const modelos = pm.response.json();",
+											"pm.test('200 con una lista de modelos', () => {",
+											"    pm.response.to.have.status(200);",
+											"    pm.expect(modelos).to.be.an('array').that.is.not.empty;",
+											"});",
+											"pm.test('Cada modelo trae los campos de la §8.1', () => {",
+											"    modelos.forEach((modelo) => {",
+											"        pm.expect(modelo).to.include.keys('nombre', 'descripcion', 'precio', 'stockTotal', 'disponibles', 'fechaEntrega');",
+											"        pm.expect(modelo.precio).to.be.a('number').and.above(0);",
+											"        pm.expect(modelo.disponibles).to.be.within(0, modelo.stockTotal);",
+											"    });",
+											"});",
+											"if (modelos.length) {",
+											"    pm.environment.set('nombreModelo', modelos[0].nombre);",
+											"    pm.environment.set('nombreModeloUrl', encodeURIComponent(modelos[0].nombre));",
+											"}"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/modelos",
+								"description": "Caso feliz: 200 con nombre, precio, stock total y unidades disponibles. Incluye los agotados (disponibles = 0). Guarda el primer modelo para los pedidos siguientes.",
+								"auth": {
+									"type": "noauth"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Buscar modelos por texto",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('200 y todos contienen el texto buscado', () => {",
+											"    pm.response.to.have.status(200);",
+											"    const texto = pm.environment.get('nombreModelo').toLowerCase();",
+											"    const modelos = pm.response.json();",
+											"    pm.expect(modelos).to.not.be.empty;",
+											"    modelos.forEach((modelo) => pm.expect(modelo.nombre.toLowerCase()).to.include(texto));",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/modelos?texto={{nombreModeloUrl}}",
+								"description": "Caso feliz: el filtro opcional `texto` devuelve solo los modelos cuyo nombre lo contiene.",
+								"auth": {
+									"type": "noauth"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Obtener un modelo",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('200 con el modelo pedido', () => {",
+											"    pm.response.to.have.status(200);",
+											"    pm.expect(pm.response.json().nombre).to.eql(pm.environment.get('nombreModelo'));",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/modelos/{{nombreModeloUrl}}",
+								"description": "Caso feliz: 200 con el modelo pedido.",
+								"auth": {
+									"type": "noauth"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Obtener un modelo - inexistente",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('404 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(404);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(404);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/modelos/no-existe-{{$randomUUID}}",
+								"description": "Caso borde: el servidor principal responde NotFound por gRPC → 404.",
+								"auth": {
+									"type": "noauth"
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "1.3 Reservas del usuario (CWP4)",
+					"description": "Las reservas se crean desde la consola (protocolo TCP del OB1/OB2). Acá se listan las del usuario del token: siempre las suyas, nunca por parámetro.",
+					"item": [
+						{
+							"name": "Mis reservas confirmadas",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"const reservas = pm.response.json();",
+											"pm.test('200 y todas Confirmadas', () => {",
+											"    pm.response.to.have.status(200);",
+											"    reservas.forEach((reserva) => {",
+											"        pm.expect(reserva).to.include.keys('idReserva', 'modelo', 'estado', 'precioReservado', 'idPagoEnCurso');",
+											"        pm.expect(reserva.estado).to.eql('Confirmada');",
+											"    });",
+											"});",
+											"const libre = reservas.find((reserva) => !reserva.idPagoEnCurso);",
+											"pm.test('Precondición: hay una reserva Confirmada sin pago en curso', () => {",
+											"    pm.expect(libre, 'Crear y confirmar una reserva desde la consola con este usuario').to.exist;",
+											"});",
+											"if (libre) {",
+											"    pm.environment.set('idReserva', libre.idReserva);",
+											"    pm.environment.set('importe', libre.precioReservado);",
+											"}"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/reservas?estado=Confirmada",
+								"description": "Caso feliz: 200 con las reservas Confirmadas del usuario del token. Elige una sin pago en curso y la guarda (`idReserva`, `importe` = precio congelado al reservar).\n\n**Precondición:** el usuario tiene al menos una reserva Confirmada sin pagar (ver README de esta carpeta)."
+							},
+							"response": []
+						},
+						{
+							"name": "Mis reservas - sin token",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('401 sin token', () => pm.response.to.have.status(401));"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/reservas",
+								"description": "Caso borde: sin Bearer → 401.",
+								"auth": {
+									"type": "noauth"
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Mis reservas - token manipulado",
+							"event": [
+								{
+									"listen": "prerequest",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"const partes = pm.environment.get('token').split('.');",
+											"const base64 = partes[1].replace(/-/g, '+').replace(/_/g, '/');",
+											"const datos = JSON.parse(CryptoJS.enc.Base64.parse(base64).toString(CryptoJS.enc.Utf8));",
+											"datos.sub = 'otro-usuario';",
+											"partes[1] = CryptoJS.enc.Base64.stringify(CryptoJS.enc.Utf8.parse(JSON.stringify(datos)))",
+											"    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');",
+											"pm.variables.set('tokenManipulado', partes.join('.'));"
+										]
+									}
+								},
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('401 con el token manipulado', () => pm.response.to.have.status(401));"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/reservas",
+								"description": "Caso borde: se cambia el `sub` del JWT por otro usuario sin volver a firmar → la firma no coincide → 401. Nadie puede ver reservas ajenas editando el token.",
+								"auth": {
+									"type": "bearer",
+									"bearer": [
+										{
+											"key": "token",
+											"value": "{{tokenManipulado}}",
+											"type": "string"
+										}
+									]
+								}
+							},
+							"response": []
+						}
+					]
+				},
+				{
+					"name": "1.4 Pagos desde la web (CWP4 → SGP)",
+					"description": "El servidor web valida el token y reenvía al servidor de pagos con el mismo Bearer; devuelve la respuesta de pagos tal cual (código, Location y cuerpo). Regla de simulación (SGP2): una tarjeta terminada en 0000 se rechaza; cualquier otra se acredita.",
+					"item": [
+						{
+							"name": "Pagar - tarjeta rechazada (termina en 0000)",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"const pago = pm.response.json();",
+											"pm.test('202 Pendiente con Location relativa', () => {",
+											"    pm.response.to.have.status(202);",
+											"    pm.expect(pago.estado).to.eql('Pendiente');",
+											"    pm.expect(pm.response.headers.get('Location')).to.eql('/api/pagos/' + pago.id);",
+											"});",
+											"pm.test('El importe es el precio congelado de la reserva', () =>",
+											"    pm.expect(Number(pago.importe)).to.eql(Number(pm.environment.get('importe'))));",
+											"pm.environment.set('idPagoRechazado', pago.id);"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso feliz del registro (SGP1): 202 Pendiente + Location. Se va a resolver como Rechazado.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"{{tarjetaRechazada}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Pagar - misma reserva con un pago en curso",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('409 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(409);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(409);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"    pm.expect((problema.detail || '').toLowerCase()).to.include('pago en curso');",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso borde: la reserva ya tiene un pago Pendiente → 409. Un pago por vez (requiere PAGOS_DEMORA_SEGUNDOS > 0, por defecto 5).",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"{{tarjetaAprobada}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Consultar el pago rechazado (espera a que se resuelva)",
+							"event": [
+								{
+									"listen": "prerequest",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"// El procesador de pagos corre en segundo plano: se espera un poco antes de preguntar.",
+											"setTimeout(() => {}, 1500);"
+										]
+									}
+								},
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"const pago = pm.response.json();",
+											"const intentos = Number(pm.collectionVariables.get('intentos') || 0);",
+											"if (pm.response.code === 200 && pago.estado === 'Pendiente' && intentos < 20) {",
+											"    pm.collectionVariables.set('intentos', intentos + 1);",
+											"    pm.execution.setNextRequest(pm.info.requestName);",
+											"    return;",
+											"}",
+											"pm.collectionVariables.unset('intentos');",
+											"",
+											"pm.test('200 y el pago terminó Rechazado', () => {",
+											"    pm.response.to.have.status(200);",
+											"    pm.expect(pago.id).to.eql(pm.environment.get('idPagoRechazado'));",
+											"    pm.expect(pago.estado).to.eql('Rechazado');",
+											"    pm.expect(pago.procesado, 'fecha de procesado').to.be.a('string');",
+											"});",
+											"pm.test('Informa el motivo del rechazo', () => pm.expect(pago.motivoRechazo).to.be.a('string').and.not.empty);"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/pagos/{{idPagoRechazado}}",
+								"description": "SGP3: consulta el estado. Mientras siga Pendiente el runner repite este pedido (cada 1,5 s, hasta 20 veces)."
+							},
+							"response": []
+						},
+						{
+							"name": "Pagar - tarjeta aprobada",
+							"event": [
+								{
+									"listen": "prerequest",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"// El procesador de pagos corre en segundo plano: se espera un poco antes de preguntar.",
+											"setTimeout(() => {}, 1000);"
+										]
+									}
+								},
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"const intentos = Number(pm.collectionVariables.get('intentos') || 0);",
+											"if (pm.response.code === 409 && intentos < 5) {",
+											"    pm.collectionVariables.set('intentos', intentos + 1);",
+											"    pm.execution.setNextRequest(pm.info.requestName);",
+											"    return;",
+											"}",
+											"pm.collectionVariables.unset('intentos');",
+											"const pago = pm.response.json();",
+											"pm.test('202 Pendiente', () => {",
+											"    pm.response.to.have.status(202);",
+											"    pm.expect(pago.estado).to.eql('Pendiente');",
+											"});",
+											"pm.environment.set('idPago', pago.id);"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso feliz: después del rechazo la reserva queda libre y se puede volver a pagar → 202. Si el servidor de pagos todavía no terminó de liberarla (409), el runner reintenta.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"{{tarjetaAprobada}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Pagar - tarjeta inválida",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('400 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(400);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(400);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"    pm.expect((problema.detail || '').toLowerCase()).to.include('tarjeta');",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso borde: la tarjeta tiene que tener solo dígitos, entre 13 y 19 → 400 (no llega al servidor principal).",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"1234\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Pagar - webhook con esquema no permitido",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('400 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(400);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(400);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso borde (anti-SSRF, §8.4): la URL del webhook del comprobante tiene que ser http o https → 400.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"{{tarjetaAprobada}}\",\n    \"urlWebhook\": \"ftp://intranet/comprobantes\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Pagar - reserva inexistente",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('404 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(404);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(404);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso borde: el servidor principal no conoce la reserva → 404.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{$guid}}\",\n    \"tarjeta\": \"{{tarjetaAprobada}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Pagar - reserva de otro usuario",
+							"event": [
+								{
+									"listen": "prerequest",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"// Opcional: hace falta un segundo usuario (usuarioAjeno/claveAjena en el environment).",
+											"if (!pm.environment.get('tokenAjeno')) {",
+											"    console.log('Sin usuario ajeno configurado: se saltea ' + pm.info.requestName);",
+											"    pm.execution.skipRequest();",
+											"}"
+										]
+									}
+								},
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('403 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(403);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(403);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso borde: el usuario sale del token, no del cuerpo; la reserva es de otro → 403.",
+								"auth": {
+									"type": "bearer",
+									"bearer": [
+										{
+											"key": "token",
+											"value": "{{tokenAjeno}}",
+											"type": "string"
+										}
+									]
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"{{tarjetaAprobada}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Pagar - sin token",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('401 sin token', () => pm.response.to.have.status(401));"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso borde: sin Bearer → 401 y no se reenvía nada al servidor de pagos.",
+								"auth": {
+									"type": "noauth"
+								},
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"{{tarjetaAprobada}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Consultar el pago aprobado (espera a que se acredite)",
+							"event": [
+								{
+									"listen": "prerequest",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"// El procesador de pagos corre en segundo plano: se espera un poco antes de preguntar.",
+											"setTimeout(() => {}, 1500);"
+										]
+									}
+								},
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"const pago = pm.response.json();",
+											"const intentos = Number(pm.collectionVariables.get('intentos') || 0);",
+											"if (pm.response.code === 200 && pago.estado === 'Pendiente' && intentos < 20) {",
+											"    pm.collectionVariables.set('intentos', intentos + 1);",
+											"    pm.execution.setNextRequest(pm.info.requestName);",
+											"    return;",
+											"}",
+											"pm.collectionVariables.unset('intentos');",
+											"",
+											"pm.test('200 y el pago terminó Acreditado', () => {",
+											"    pm.response.to.have.status(200);",
+											"    pm.expect(pago.id).to.eql(pm.environment.get('idPago'));",
+											"    pm.expect(pago.estado).to.eql('Acreditado');",
+											"    pm.expect(pago.procesado, 'fecha de procesado').to.be.a('string');",
+											"});",
+											"pm.test('Trae los datos de la §8.2 y solo los últimos 4 dígitos de la tarjeta', () => {",
+											"    pm.expect(pago).to.include.keys('idReserva', 'usuario', 'modelo', 'importe', 'tarjetaUltimos4', 'creado', 'notificado');",
+											"    pm.expect(pago.usuario).to.eql(pm.environment.get('usuario'));",
+											"    pm.expect(pago.tarjetaUltimos4).to.eql(pm.environment.get('tarjetaAprobada').slice(-4));",
+											"    pm.expect(pm.response.text()).to.not.include(pm.environment.get('tarjetaAprobada'));",
+											"});",
+											"pm.environment.set('acreditadoEn', pago.procesado);"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/pagos/{{idPago}}",
+								"description": "SGP3: el pago pasa a Acreditado. Guarda `acreditadoEn` para firmar el aviso del webhook (carpeta 3)."
+							},
+							"response": []
+						},
+						{
+							"name": "Mis pagos",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"const pagos = pm.response.json();",
+											"pm.test('200 con los dos intentos y todos del usuario', () => {",
+											"    pm.response.to.have.status(200);",
+											"    const ids = pagos.map((pago) => pago.id);",
+											"    pm.expect(ids).to.include(pm.environment.get('idPago'));",
+											"    pm.expect(ids).to.include(pm.environment.get('idPagoRechazado'));",
+											"    pagos.forEach((pago) => pm.expect(pago.usuario).to.eql(pm.environment.get('usuario')));",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso feliz: 200 con los pagos del usuario del token (los dos intentos de esta corrida)."
+							},
+							"response": []
+						},
+						{
+							"name": "Consultar un pago - inexistente",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('404 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(404);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(404);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/pagos/{{$guid}}",
+								"description": "Caso borde: 404."
+							},
+							"response": []
+						},
+						{
+							"name": "Consultar un pago - de otro usuario",
+							"event": [
+								{
+									"listen": "prerequest",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"// Opcional: hace falta un segundo usuario (usuarioAjeno/claveAjena en el environment).",
+											"if (!pm.environment.get('tokenAjeno')) {",
+											"    console.log('Sin usuario ajeno configurado: se saltea ' + pm.info.requestName);",
+											"    pm.execution.skipRequest();",
+											"}"
+										]
+									}
+								},
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('403 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(403);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(403);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "GET",
+								"header": [],
+								"url": "{{urlWeb}}/api/pagos/{{idPago}}",
+								"description": "Caso borde: el pago existe pero es de otro usuario → 403.",
+								"auth": {
+									"type": "bearer",
+									"bearer": [
+										{
+											"key": "token",
+											"value": "{{tokenAjeno}}",
+											"type": "string"
+										}
+									]
+								}
+							},
+							"response": []
+						},
+						{
+							"name": "Pagar - reserva ya pagada",
+							"event": [
+								{
+									"listen": "test",
+									"script": {
+										"type": "text/javascript",
+										"exec": [
+											"pm.test('409 con ProblemDetails', () => {",
+											"    pm.response.to.have.status(409);",
+											"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+											"    const problema = pm.response.json();",
+											"    pm.expect(problema.status).to.eql(409);",
+											"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+											"});"
+										]
+									}
+								}
+							],
+							"request": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"url": "{{urlWeb}}/api/pagos",
+								"description": "Caso borde: la reserva ya tiene un pago acreditado (o ya es Vendida) → 409. Un pago no se cobra dos veces.",
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"{{tarjetaAprobada}}\"\n}",
+									"options": {
+										"raw": {
+											"language": "json"
+										}
+									}
+								}
+							},
+							"response": []
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "2. Servidor de pagos (SGP, directo)",
+			"description": "La API REST del servidor de pagos sin pasar por la web. Valida el mismo JWT que emite el servidor web (misma JWT_CLAVE, emisor edison, audiencia edison-web).",
+			"item": [
+				{
+					"name": "Consultar un pago",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"const pago = pm.response.json();",
+									"pm.test('200 con los campos de la §8.2', () => {",
+									"    pm.response.to.have.status(200);",
+									"    pm.expect(pago).to.include.keys('id', 'idReserva', 'usuario', 'modelo', 'importe', 'estado',",
+									"        'motivoRechazo', 'tarjetaUltimos4', 'creado', 'procesado', 'notificado');",
+									"    pm.expect(pago.estado).to.eql('Acreditado');",
+									"    pm.expect(pago.idReserva).to.eql(pm.environment.get('idReserva'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{urlPagos}}/api/pagos/{{idPago}}",
+						"description": "Caso feliz (SGP3): 200 con todos los campos del pago."
+					},
+					"response": []
+				},
+				{
+					"name": "Pagos de una reserva",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"const pagos = pm.response.json();",
+									"pm.test('200 con el rechazado y un solo acreditado', () => {",
+									"    pm.response.to.have.status(200);",
+									"    pm.expect(pagos.map((pago) => pago.id)).to.include(pm.environment.get('idPagoRechazado'));",
+									"    pm.expect(pagos.filter((pago) => pago.estado === 'Acreditado')).to.have.lengthOf(1);",
+									"    pagos.forEach((pago) => pm.expect(pago.idReserva).to.eql(pm.environment.get('idReserva')));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{urlPagos}}/api/reservas/{{idReserva}}/pagos",
+						"description": "Caso feliz (SGP3): todos los intentos de la reserva, rechazados incluidos; como mucho uno Acreditado."
+					},
+					"response": []
+				},
+				{
+					"name": "Pagos de una reserva - de otro usuario",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// Opcional: hace falta un segundo usuario (usuarioAjeno/claveAjena en el environment).",
+									"if (!pm.environment.get('tokenAjeno')) {",
+									"    console.log('Sin usuario ajeno configurado: se saltea ' + pm.info.requestName);",
+									"    pm.execution.skipRequest();",
+									"}"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('403 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(403);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(403);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{urlPagos}}/api/reservas/{{idReserva}}/pagos",
+						"description": "Caso borde: los pagos de la reserva son de otro usuario → 403.",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenAjeno}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Mis pagos - token firmado con otra clave",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"const base64url = (palabras) => CryptoJS.enc.Base64.stringify(palabras)",
+									"    .replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');",
+									"const json = (objeto) => base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(objeto)));",
+									"const ahora = Math.floor(Date.now() / 1000);",
+									"const sinFirma = json({ alg: 'HS256', typ: 'JWT' }) + '.' + json({",
+									"    sub: pm.environment.get('usuario'), iss: 'edison', aud: 'edison-web', iat: ahora, nbf: ahora, exp: ahora + 600",
+									"});",
+									"const firma = base64url(CryptoJS.HmacSHA256(sinFirma, 'una_clave_que_no_es_la_del_servidor_web_ni_pagos'));",
+									"pm.variables.set('tokenOtraClave', sinFirma + '.' + firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('401 con un token de otra clave', () => pm.response.to.have.status(401));"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{urlPagos}}/api/pagos",
+						"description": "Caso borde: un JWT bien formado, vigente y con emisor y audiencia correctos, pero firmado con una clave que no es la del sistema → 401.",
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{tokenOtraClave}}",
+									"type": "string"
+								}
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Registrar pago - tarjeta con letras",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('400 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(400);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(400);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"    pm.expect((problema.detail || '').toLowerCase()).to.include('tarjeta');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"url": "{{urlPagos}}/api/pagos",
+						"description": "Caso borde: solo dígitos → 400.",
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"idReserva\": \"{{idReserva}}\",\n    \"tarjeta\": \"4111-1111-ABCD-1111\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Reenviar la notificación de un pago acreditado",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('202 con Location al pago', () => {",
+									"    pm.response.to.have.status(202);",
+									"    pm.expect(pm.response.headers.get('Location')).to.eql('/api/pagos/' + pm.environment.get('idPago'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": "{{urlPagos}}/api/pagos/{{idPago}}/notificaciones",
+						"description": "Caso feliz (SGP4 manual): 202, el aviso se reenvía al servidor principal en segundo plano. Es la salida cuando PAGOS_NOTIFICAR=false y la demo de SP3: el principal responde nueva:false y no crea otra venta."
+					},
+					"response": []
+				},
+				{
+					"name": "Reenviar la notificación - pago rechazado",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('409 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(409);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(409);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"    pm.expect((problema.detail || '').toLowerCase()).to.include('acreditados');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [],
+						"url": "{{urlPagos}}/api/pagos/{{idPagoRechazado}}/notificaciones",
+						"description": "Caso borde: solo se notifican pagos acreditados → 409."
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "3. Webhook de pagos del servidor principal (SP3)",
+			"description": "POST {{urlWebhookPrincipal}}/webhooks/pagos, el mismo que llama el servidor de pagos (§8.3). La firma `X-Edison-Firma: sha256=<hex>` es HMAC-SHA256 del cuerpo crudo con WEBHOOK_SECRETO; cada pedido la calcula en su pre-request. El environment tiene que tener el mismo `webhookSecreto` que el .env.",
+			"item": [
+				{
+					"name": "Aviso firmado del pago acreditado",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idPago: pm.environment.get('idPago'),",
+									"    idReserva: pm.environment.get('idReserva'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe')),",
+									"    acreditadoEn: pm.environment.get('acreditadoEn'),",
+									"    urlWebhookComprobante: null",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', cuerpo);",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"const venta = pm.response.json();",
+									"pm.test('200 con la venta del pago', () => {",
+									"    pm.response.to.have.status(200);",
+									"    pm.expect(venta.idVenta).to.be.a('string');",
+									"    pm.expect(venta.nueva).to.be.a('boolean');",
+									"});",
+									"pm.environment.set('idVenta', venta.idVenta);"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.acreditado"
+							},
+							{
+								"key": "X-Edison-Entrega",
+								"value": "{{$guid}}"
+							},
+							{
+								"key": "X-Edison-Firma",
+								"value": "{{firmaWebhook}}"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso feliz (firma válida): 200 con la venta. `nueva` es true si este aviso llegó primero (PAGOS_NOTIFICAR=false) o false si el servidor de pagos ya lo había notificado: en los dos casos hay una sola venta.",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Aviso repetido - misma venta (idempotencia)",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idPago: pm.environment.get('idPago'),",
+									"    idReserva: pm.environment.get('idReserva'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe')),",
+									"    acreditadoEn: pm.environment.get('acreditadoEn'),",
+									"    urlWebhookComprobante: null",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', cuerpo);",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('200, nueva:false y la misma venta', () => {",
+									"    pm.response.to.have.status(200);",
+									"    const venta = pm.response.json();",
+									"    pm.expect(venta.nueva).to.be.false;",
+									"    pm.expect(venta.idVenta).to.eql(pm.environment.get('idVenta'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.acreditado"
+							},
+							{
+								"key": "X-Edison-Entrega",
+								"value": "{{$guid}}"
+							},
+							{
+								"key": "X-Edison-Firma",
+								"value": "{{firmaWebhook}}"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso borde (SP3): el mismo pago otra vez → 200 con nueva:false y la misma venta. Una notificación = una venta (barrera en código + UNIQUE(id_pago)).",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Aviso con firma inválida",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idPago: pm.environment.get('idPago'),",
+									"    idReserva: pm.environment.get('idReserva'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe')),",
+									"    acreditadoEn: pm.environment.get('acreditadoEn'),",
+									"    urlWebhookComprobante: null",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, 'secreto_que_no_es_el_del_servidor').toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', cuerpo);",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('401 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(401);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(401);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"    pm.expect((problema.detail || '').toLowerCase()).to.include('firma');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.acreditado"
+							},
+							{
+								"key": "X-Edison-Entrega",
+								"value": "{{$guid}}"
+							},
+							{
+								"key": "X-Edison-Firma",
+								"value": "{{firmaWebhook}}"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso borde: firmado con otro secreto → 401 y no se registra nada.",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Aviso sin firma",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idPago: pm.environment.get('idPago'),",
+									"    idReserva: pm.environment.get('idReserva'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe')),",
+									"    acreditadoEn: pm.environment.get('acreditadoEn'),",
+									"    urlWebhookComprobante: null",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', cuerpo);",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('401 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(401);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(401);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"    pm.expect((problema.detail || '').toLowerCase()).to.include('firma');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.acreditado"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso borde: sin la cabecera X-Edison-Firma → 401.",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Aviso alterado después de firmar",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idPago: pm.environment.get('idPago'),",
+									"    idReserva: pm.environment.get('idReserva'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe')),",
+									"    acreditadoEn: pm.environment.get('acreditadoEn'),",
+									"    urlWebhookComprobante: null",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', JSON.stringify({ ...aviso, importe: 1 }));",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('401 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(401);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(401);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"    pm.expect((problema.detail || '').toLowerCase()).to.include('firma');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.acreditado"
+							},
+							{
+								"key": "X-Edison-Entrega",
+								"value": "{{$guid}}"
+							},
+							{
+								"key": "X-Edison-Firma",
+								"value": "{{firmaWebhook}}"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso borde: la firma es la del cuerpo original pero se manda otro importe → 401. La firma cubre el cuerpo crudo: cambiar un byte la invalida.",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Aviso firmado de un evento desconocido",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idPago: pm.environment.get('idPago'),",
+									"    idReserva: pm.environment.get('idReserva'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe')),",
+									"    acreditadoEn: pm.environment.get('acreditadoEn'),",
+									"    urlWebhookComprobante: null",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', cuerpo);",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('400 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(400);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(400);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"    pm.expect((problema.detail || '').toLowerCase()).to.include('pago.acreditado');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.rechazado"
+							},
+							{
+								"key": "X-Edison-Entrega",
+								"value": "{{$guid}}"
+							},
+							{
+								"key": "X-Edison-Firma",
+								"value": "{{firmaWebhook}}"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso borde: firma válida pero X-Edison-Evento distinto de pago.acreditado → 400.",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Aviso firmado sin idPago",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idReserva: pm.environment.get('idReserva'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe'))",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', cuerpo);",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('400 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(400);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(400);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"    pm.expect((problema.detail || '').toLowerCase()).to.include('idpago');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.acreditado"
+							},
+							{
+								"key": "X-Edison-Entrega",
+								"value": "{{$guid}}"
+							},
+							{
+								"key": "X-Edison-Firma",
+								"value": "{{firmaWebhook}}"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso borde: firma válida pero falta un dato obligatorio → 400.",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Aviso firmado de una reserva inexistente",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idPago: pm.variables.replaceIn('{{$guid}}'),",
+									"    idReserva: pm.variables.replaceIn('{{$guid}}'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe'))",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', cuerpo);",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('404 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(404);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(404);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.acreditado"
+							},
+							{
+								"key": "X-Edison-Entrega",
+								"value": "{{$guid}}"
+							},
+							{
+								"key": "X-Edison-Firma",
+								"value": "{{firmaWebhook}}"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso borde: firma válida, pero la reserva no existe → 404 (el servidor de pagos no reintenta).",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "Aviso firmado de otro pago para la reserva ya vendida",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// El servidor principal verifica HMAC-SHA256 del cuerpo CRUDO con el secreto compartido",
+									"// (§8.3). Por eso el cuerpo se arma acá, se firma y se manda exactamente ese texto.",
+									"const aviso = {",
+									"    idPago: pm.variables.replaceIn('{{$guid}}'),",
+									"    idReserva: pm.environment.get('idReserva'),",
+									"    usuario: pm.environment.get('usuario'),",
+									"    importe: Number(pm.environment.get('importe'))",
+									"};",
+									"const cuerpo = JSON.stringify(aviso);",
+									"const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, pm.environment.get('webhookSecreto')).toString(CryptoJS.enc.Hex);",
+									"pm.variables.set('cuerpoWebhook', cuerpo);",
+									"pm.variables.set('firmaWebhook', firma);"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('409 con ProblemDetails', () => {",
+									"    pm.response.to.have.status(409);",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('json');",
+									"    const problema = pm.response.json();",
+									"    pm.expect(problema.status).to.eql(409);",
+									"    pm.expect(problema.title).to.be.a('string').and.not.empty;",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-Edison-Evento",
+								"value": "pago.acreditado"
+							},
+							{
+								"key": "X-Edison-Entrega",
+								"value": "{{$guid}}"
+							},
+							{
+								"key": "X-Edison-Firma",
+								"value": "{{firmaWebhook}}"
+							}
+						],
+						"url": "{{urlWebhookPrincipal}}/webhooks/pagos",
+						"description": "Caso borde: firma válida, pero el pago no es el de la reserva (ya vendida con otro) → 409. No se crea una segunda venta.",
+						"auth": {
+							"type": "noauth"
+						},
+						"body": {
+							"mode": "raw",
+							"raw": "{{cuerpoWebhook}}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "La reserva quedó Vendida",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('200 y la reserva pagada está Vendida', () => {",
+									"    pm.response.to.have.status(200);",
+									"    const reserva = pm.response.json().find((r) => r.idReserva === pm.environment.get('idReserva'));",
+									"    pm.expect(reserva, 'reserva pagada').to.exist;",
+									"    pm.expect(reserva.estado).to.eql('Vendida');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": "{{urlWeb}}/api/reservas?estado=Vendida",
+						"description": "Cierre del flujo A (pago → venta): la reserva pagada figura Vendida y ya no aparece entre las confirmadas."
+					},
+					"response": []
+				}
+			]
+		}
+	],
+	"variable": [
+		{
+			"key": "intentos",
+			"value": ""
+		}
+	]
+}

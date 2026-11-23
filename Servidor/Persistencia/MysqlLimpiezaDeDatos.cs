@@ -10,7 +10,7 @@ internal sealed class MysqlLimpiezaDeDatos
     // vacía, nunca a medias.
     private static readonly string[] TablasEnOrden =
     {
-        "actividades", "secuencias_comprobantes", "reservas", "modelos", "usuarios"
+        "eventos_salientes", "ventas", "actividades", "secuencias_comprobantes", "reservas", "modelos", "usuarios"
     };
 
     private readonly FabricaDeConexionesMysql _conexiones;

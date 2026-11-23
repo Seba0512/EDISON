@@ -103,7 +103,8 @@ respuesta es `ER`.
 Los comandos sin parámetros (03, 22 y 30) exigen DATOS vacío: si llega contenido, el servidor
 responde `ER` y la conexión sigue, porque la trama ya se consumió entera.
 
-Los estados de reserva viajan como texto: `Pendiente`, `Confirmada`, `Rechazada` o `Cancelada`.
+Los estados de reserva viajan como texto: `Pendiente`, `Confirmada`, `Rechazada`, `Cancelada` o
+`Vendida` (desde el Obligatorio 3: una confirmada cuyo pago se acreditó).
 
 ## Transferencia de archivos por partes (CMD 15, 16 y 23)
 

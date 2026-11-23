@@ -1,0 +1,57 @@
+@startuml componentes
+title Componentes de Edison y mecanismos de comunicación
+skinparam shadowing false
+skinparam defaultFontSize 11
+skinparam componentStyle uml2
+skinparam nodesep 40
+skinparam ranksep 55
+top to bottom direction
+
+actor "Usuario\n(navegador)" as Usuario
+actor "Usuario\n(consola)" as UsuarioConsola
+actor "Administrador\n(consola)" as Admin
+
+package "Clientes" {
+  [Cliente web de ventas\n(HTML + JavaScript)] as ClienteWeb
+  [Cliente principal\n(OB1/OB2)] as Cliente
+  [Cliente administrativo] as ClienteAdmin
+}
+
+package "Servidores .NET 8" {
+  [Servidor web de ventas\n(BFF)] as Web
+  [Servidor principal] as Servidor
+  [Servidor de gestión\nde pagos] as Pagos
+  [Servidor de estadísticas\ncomerciales] as Estadisticas
+  [Servidor de comprobantes\nde venta ×N] as Comprobantes
+}
+
+queue "RabbitMQ\nexchange topic\nedison.eventos" as Rabbit
+database "MySQL\nedison" as BdEdison
+database "MySQL\npagos" as BdPagos
+database "MySQL\nestadisticas" as BdEstadisticas
+cloud "Webhook externo\n(SC3, opcional)" as Externo
+
+Usuario --> ClienteWeb
+UsuarioConsola --> Cliente
+Admin --> ClienteAdmin
+
+ClienteWeb --> Web : REST + WebSocket
+Cliente --> Servidor : TCP (protocolo propio)
+ClienteAdmin --> Estadisticas : gRPC (streaming)
+ClienteAdmin --> Servidor : gRPC (cambio de precio)
+
+Web --> Servidor : gRPC
+Web --> Pagos : REST
+Pagos --> Servidor : gRPC (reserva del pago)
+Pagos --> Servidor : Webhook (pago acreditado)
+
+Servidor --> Rabbit : publica eventos
+Rabbit --> Estadisticas : cola durable
+Rabbit --> Comprobantes : cola de trabajo
+Rabbit --> Web : cola exclusiva\n(modelo.*)
+
+Servidor --> BdEdison
+Pagos --> BdPagos
+Estadisticas --> BdEstadisticas
+Comprobantes ..> Externo : Webhook
+@enduml

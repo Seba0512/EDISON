@@ -1,0 +1,203 @@
+/* Cliente web de ventas. Solo fuentes del sistema: nada se descarga de afuera (R5). */
+
+:root {
+    color-scheme: light dark;
+    --fondo: #f5f6f8;
+    --superficie: #ffffff;
+    --texto: #1c2430;
+    --sutil: #5d6b7c;
+    --borde: #dde2e8;
+    --acento: #0b6bcb;
+    --acento-texto: #ffffff;
+    --resaltado: #ffe58a;
+    --exito: #1e7d3c;
+    --exito-fondo: #e3f4e8;
+    --error: #b42318;
+    --error-fondo: #fdeceb;
+    --pendiente: #8a5a00;
+    --pendiente-fondo: #fff4d6;
+    --radio: 8px;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --fondo: #12161c;
+        --superficie: #1b2129;
+        --texto: #e6eaf0;
+        --sutil: #98a4b3;
+        --borde: #2d3642;
+        --acento: #4c9ce8;
+        --acento-texto: #0b1220;
+        --resaltado: #6b5a12;
+        --exito: #6fcf8d;
+        --exito-fondo: #173322;
+        --error: #f28b82;
+        --error-fondo: #3a1a18;
+        --pendiente: #f3c45a;
+        --pendiente-fondo: #3a2e10;
+    }
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: var(--fondo);
+    color: var(--texto);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+h1, h2 { margin: 0; }
+h1 { font-size: 1.3rem; }
+h2 { font-size: 1.1rem; }
+
+.sutil { color: var(--sutil); font-weight: normal; }
+.oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+[hidden] { display: none !important; }
+
+/* Barra superior con login o con la sesión iniciada */
+.barra {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    background: var(--superficie);
+    border-bottom: 1px solid var(--borde);
+}
+
+.login, .sesion { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.login label { display: flex; gap: 6px; align-items: center; color: var(--sutil); }
+.login input { width: 150px; }
+
+main {
+    display: grid;
+    gap: 20px;
+    max-width: 1000px;
+    margin: 20px auto;
+    padding: 0 16px;
+}
+
+section {
+    background: var(--superficie);
+    border: 1px solid var(--borde);
+    border-radius: var(--radio);
+    padding: 16px;
+    overflow-x: auto;
+}
+
+.encabezado {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+/* Controles */
+input {
+    font: inherit;
+    color: inherit;
+    background: var(--fondo);
+    border: 1px solid var(--borde);
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+
+input:focus-visible, button:focus-visible {
+    outline: 2px solid var(--acento);
+    outline-offset: 1px;
+}
+
+button {
+    font: inherit;
+    cursor: pointer;
+    border: 1px solid var(--acento);
+    border-radius: 6px;
+    padding: 6px 14px;
+    background: var(--acento);
+    color: var(--acento-texto);
+}
+
+button.secundario { background: transparent; color: var(--acento); }
+button.chico { padding: 3px 10px; font-size: 0.85rem; }
+button:disabled { cursor: default; opacity: 0.55; }
+
+/* Tablas */
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--borde); text-align: left; }
+th { color: var(--sutil); font-weight: 600; font-size: 0.85rem; }
+tbody tr:last-child td { border-bottom: none; }
+.numero { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.codigo { font-family: ui-monospace, Consolas, monospace; font-size: 0.9rem; }
+.vacio { color: var(--sutil); margin: 8px 0 0; }
+td.agotado { color: var(--error); font-weight: 600; }
+tr.saliendo { opacity: 0.3; text-decoration: line-through; transition: opacity 1s; }
+
+/* CWP3: la celda que cambia se resalta un segundo (sirve para la demo). */
+.resaltada { animation: resaltar 1s ease-out; }
+
+@keyframes resaltar {
+    from { background-color: var(--resaltado); }
+    to { background-color: transparent; }
+}
+
+/* Indicador del WebSocket */
+.vivo { font-size: 0.85rem; color: var(--exito); }
+.vivo::before { content: "●"; margin-right: 6px; }
+.vivo.desconectado { color: var(--sutil); }
+
+/* Estado de los pagos */
+.etiqueta {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+.etiqueta.pendiente { color: var(--pendiente); background: var(--pendiente-fondo); }
+.etiqueta.acreditado { color: var(--exito); background: var(--exito-fondo); }
+.etiqueta.rechazado { color: var(--error); background: var(--error-fondo); }
+.motivo { display: block; color: var(--sutil); margin-top: 2px; }
+
+/* Avisos */
+.aviso {
+    max-width: 1000px;
+    margin: 16px auto 0;
+    padding: 10px 14px;
+    border-radius: var(--radio);
+    width: calc(100% - 32px);
+}
+.aviso[data-tipo="info"] { background: var(--superficie); border: 1px solid var(--borde); }
+.aviso[data-tipo="exito"] { color: var(--exito); background: var(--exito-fondo); }
+.aviso[data-tipo="error"] { color: var(--error); background: var(--error-fondo); }
+.error { color: var(--error); margin: 0; }
+
+/* Formulario de pago */
+dialog {
+    width: min(440px, calc(100% - 32px));
+    border: 1px solid var(--borde);
+    border-radius: var(--radio);
+    background: var(--superficie);
+    color: var(--texto);
+    padding: 20px;
+}
+dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog form { display: grid; gap: 12px; }
+dialog label { display: grid; gap: 4px; }
+dialog p { margin: 0; }
+.ayuda { color: var(--sutil); font-size: 0.85rem; }
+.acciones { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+
+@media (max-width: 640px) {
+    .barra { padding: 12px 16px; }
+    .login input { width: 120px; }
+    th, td { padding: 6px; }
+    .opcional { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .resaltada { animation-duration: 0.01s; outline: 2px solid var(--resaltado); }
+    tr.saliendo { transition: none; }
+}

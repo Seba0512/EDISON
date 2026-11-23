@@ -1,9 +1,13 @@
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Common;
+using Microsoft.Extensions.DependencyInjection;
 using MySqlConnector;
 using Servidor.Dominio.Repositorios;
 using Servidor.Dominio.Servicios;
+using Servidor.Grpc;
+using Servidor.Http;
+using Servidor.Mensajeria;
 using Servidor.Persistencia;
 
 namespace Servidor;
@@ -86,10 +90,26 @@ internal static class Program
             comprobantes,
             configuracion.ReservationTimeout,
             apagado.Token);
+        // Las ventas llegan solo por el webhook de pagos, pero comparten el candado con todo lo demás.
+        ServicioDeVentas ventas = new(
+            new MysqlRepositorioDeVentas(conexiones), repositorioDeReservas, repositorioDeModelos, candado);
         EjecutorDeComandos ejecutor = new(usuarios, modelos, reservas, imagenes, comprobantes);
 
         MarcaDeEjecucion marca = new(configuracion.ReceiptsDirectory);
         await using ServidorTcp servidor = new(configuracion, ejecutor);
+        // Los canales nuevos usan las mismas instancias que el protocolo TCP (trampa 10).
+        await using ServidorHttp servidorHttp = new(configuracion, servicios =>
+        {
+            servicios.AddSingleton(usuarios);
+            servicios.AddSingleton(modelos);
+            servicios.AddSingleton(reservas);
+            servicios.AddSingleton(ventas);
+            servicios.AddSingleton(configuracion.FirmaDelWebhook);
+            servicios.AddSingleton(new TokenDeAdministracion(configuracion.TokenDeAdministracion));
+            servicios.AddSingleton(configuracion.Rabbit);
+            servicios.AddSingleton(new MysqlEventosSalientes(conexiones));
+            servicios.AddHostedService<PublicadorDeEventos>();
+        });
         bool ejecucionCompletada = false;
         try
         {
@@ -106,13 +126,19 @@ internal static class Program
             await reservas.ReprogramarPendientesAsync();
             cierre.Token.ThrowIfCancellationRequested();
             servidor.Iniciar();
+            await servidorHttp.IniciarAsync(cierre.Token);
             await EsperarCierreAsync(cierre.Token);
             ejecucionCompletada = true;
         }
         finally
         {
             await apagado.CancelAsync();
-            bool clientesCerrados = await servidor.DetenerAsync();
+            // Los dos canales dejan de aceptar pedidos a la vez: TCP espera hasta 10 s y Kestrel hasta
+            // 5 s, así el peor caso (10 s + 3 s de resoluciones) entra en los 20 s de gracia de Compose.
+            // Al detenerse Kestrel se detiene también el publicador: lo que quede en la outbox sale
+            // en el próximo arranque.
+            bool[] canalesCerrados = await Task.WhenAll(servidor.DetenerAsync(), servidorHttp.DetenerAsync());
+            bool clientesCerrados = canalesCerrados.All(cerrado => cerrado);
             // Con los clientes ya cerrados no entran reservas nuevas: solo quedan las que se resolvían.
             bool reservasCerradas = await reservas.EsperarResolucionesEnCursoAsync(EsperaMaximaDeResoluciones);
             // Entrar al finally no garantiza un cierre seguro: también se llega por errores de

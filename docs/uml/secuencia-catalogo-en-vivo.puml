@@ -1,0 +1,47 @@
+@startuml secuencia-catalogo-en-vivo
+title Catálogo en tiempo real: de RabbitMQ al navegador (CWP2, CWP3)
+skinparam shadowing false
+skinparam defaultFontSize 11
+autonumber
+
+participant "Navegador A\n(app.js)" as NavA
+participant "Navegador B\n(app.js)" as NavB
+participant "CatalogoWebSocket" as Ws
+participant "CentralDeCatalogo" as Central
+participant "ConsumidorDeCatalogo\n(BackgroundService)" as Consumidor
+queue "Cola exclusiva\nauto-delete\n(modelo.*)" as Cola
+participant "Servidor principal" as SP
+
+== Arranque del servidor web ==
+Consumidor -> Cola : QueueDeclare("", exclusive, autoDelete)\nbind modelo.* a edison.eventos
+note right of Cola : una cola por instancia:\ntodas reciben todos los cambios
+
+== Apertura de la página ==
+NavA -> Ws : GET /ws/catalogo (Upgrade: websocket)
+Ws -> Central : AtenderAsync(socket)
+Central -> Central : registra ConexionWeb\n(con su SemaphoreSlim)
+Ws --> NavA : 101 Switching Protocols
+NavA -> SP : GET /api/modelos (vía servidor web -> gRPC Catalogo)
+note left of NavA : primero el WebSocket y después la foto:\nlos cambios que llegan mientras carga\nse guardan y se aplican al final
+NavB -> Ws : GET /ws/catalogo
+Ws --> NavB : 101
+
+== Un cambio de precio o de disponibilidad ==
+SP -> Cola : modelo.actualizado\n(outbox + publisher confirms)
+Cola -> Consumidor : entrega
+Consumidor -> Consumidor : CambiosDelCatalogo.IntentarTraducir
+Consumidor -> Central : DifundirAsync(json)
+par Task.WhenAll
+  Central -> NavA : SendAsync (bajo su semáforo)
+else
+  Central -> NavB : SendAsync (bajo su semáforo)
+end
+Consumidor -> Cola : ack
+NavA -> NavA : actualiza la fila y resalta la celda 1 s
+NavB -> NavB : actualiza la fila y resalta la celda 1 s
+
+== Corte ==
+NavB ->x Ws : se cierra la pestaña
+Central -> Central : finally: quita la conexión
+NavA -> NavA : si se corta: "Reconectando…"\nreintenta a los 2 s y vuelve a pedir la foto
+@enduml
